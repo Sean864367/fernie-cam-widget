@@ -17,8 +17,10 @@ object SnapshotFetcher {
 
     val FERNIE_ZONE: ZoneId = ZoneId.of("America/Edmonton")
 
+    // Fixed locale: the label format must not vary with device/JDK locale data
+    // (en-CA JDK data renders "Dec." / "a.m.", which is not the intended label).
     private val TIME_FORMAT: DateTimeFormatter =
-        DateTimeFormatter.ofPattern("EEE MMM d, h:mm a", Locale.CANADA)
+        DateTimeFormatter.ofPattern("EEE MMM d, h:mm a", Locale.US)
 
     /**
      * Parse the capture instant out of a stream's meta JSON
