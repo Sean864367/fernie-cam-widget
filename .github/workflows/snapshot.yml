@@ -35,11 +35,15 @@ jobs:
       - name: Ensure output dir exists
         run: mkdir -p out
 
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          ffmpeg -version | head -1
+
       - name: Grab fresh frames
         working-directory: main
-        run: |
-          ffmpeg -version | head -1
-          python3 scripts/grab_snapshots.py streams.json ../out
+        run: python3 scripts/grab_snapshots.py streams.json ../out
 
       - name: Publish snapshot branch (single orphan commit, force-pushed)
         working-directory: out
