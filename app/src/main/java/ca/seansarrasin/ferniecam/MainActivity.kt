@@ -1,6 +1,8 @@
 package ca.seansarrasin.ferniecam
 
 import android.app.Activity
+import android.app.WallpaperManager
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -40,6 +42,9 @@ class MainActivity : Activity() {
         listView = findViewById(R.id.stream_list)
         findViewById<Button>(R.id.add_button).setOnClickListener {
             startActivity(Intent(this, AddStreamActivity::class.java))
+        }
+        findViewById<Button>(R.id.wallpaper_button).setOnClickListener {
+            openWallpaperPicker()
         }
         preview.setOnClickListener {
             activeStream()?.let { openLive(it) }
@@ -116,6 +121,31 @@ class MainActivity : Activity() {
         }
         Toast.makeText(this, "Removed: ${stream.name}", Toast.LENGTH_SHORT).show()
         reload()
+    }
+
+    /**
+     * "Set as wallpaper": jump straight to the live-wallpaper preview for
+     * CamWallpaperService so one tap on "Set wallpaper" there enables it.
+     * The wallpaper always shows the active stream — switching streams
+     * here is enough, the wallpaper engine follows on its own.
+     */
+    private fun openWallpaperPicker() {
+        val component = ComponentName(this, CamWallpaperService::class.java)
+        try {
+            val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
+                .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, component)
+            startActivity(intent)
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
+            } catch (e2: Exception) {
+                Toast.makeText(
+                    this,
+                    "Open Settings → Wallpaper and choose Fernie Cam",
+                    Toast.LENGTH_LONG,
+                ).show()
+            }
+        }
     }
 
     private fun openLive(stream: CamStream) {

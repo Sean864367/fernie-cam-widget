@@ -40,16 +40,16 @@ jobs:
 
       - name: Stage APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "fernie-cam-vc1.apk"
-          ls -la fernie-cam-vc1.apk
+          cp app/build/outputs/apk/release/app-release.apk "fernie-cam-vc2.apk"
+          ls -la fernie-cam-vc2.apk
 
       - name: Publish prerelease with APK asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="apk-vc1-${{ github.run_id }}"
+          TAG="apk-vc2-${{ github.run_id }}"
           gh release create "$TAG" --prerelease \
-            --title "Fernie Cam vc1 (${{ github.run_id }})" \
-            --notes "Signed release APK. Sideload on the Pixel: download fernie-cam-vc1.apk, open it, allow install when prompted. Then long-press the home screen → Widgets → Fernie Cam." \
-            fernie-cam-vc1.apk
+            --title "Fernie Cam vc2 (${{ github.run_id }})" \
+            --notes "Signed release APK, vc2: adds the live wallpaper — the active stream as your phone background, refreshed about every 30 min. Sideload on the Pixel: download fernie-cam-vc2.apk, open it, allow install when prompted. Widget: long-press the home screen → Widgets → Fernie Cam. Wallpaper: open the app → Set as wallpaper → Set wallpaper." \
+            fernie-cam-vc2.apk
           echo "Published $TAG"

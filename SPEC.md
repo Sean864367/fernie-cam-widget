@@ -63,6 +63,18 @@ Lizard Range), refreshed automatically, tap to open the live stream page.
     fetch failure the widget shows the **last good frame** with its original
     timestamp (never blank).
 - Permissions: INTERNET only.
+- **Live wallpaper (vc2, Sean approved Dec 4, 2026)** — `CamWallpaperService`
+  (a `LiveWallpaperService`, chosen over scheduled `WallpaperManager.setBitmap`
+  calls: the engine draws only while the wallpaper is visible, so there is no
+  wake-up cost with the screen off and no alarm for Doze to defer, and a
+  stream switch is picked up immediately instead of at the next scheduled
+  set). The wallpaper shows the **active stream's** latest frame,
+  centre-cropped to fill the screen (`WallpaperLogic.centerCropSrcRect`),
+  refreshed on the widget's ~30 min cadence while visible
+  (`WallpaperLogic.shouldFetch` — a stream change always forces a fetch).
+  Frames come from the same per-stream disk cache as the widget. Enabled via
+  the picker's "Set as wallpaper" button (system live-wallpaper preview).
+  Widget behaviour is unchanged.
 
 ## Failure / edge-case matrix
 | # | Case | Expected behaviour |
@@ -75,6 +87,8 @@ Lizard Range), refreshed automatically, tap to open the live stream page.
 | 6 | Timestamp JSON missing/malformed | Widget falls back to the JPEG's download time for the label |
 | 7 | User taps widget | Live page opens in the browser (no WebView, no in-app player to maintain) |
 | 8 | Widget resized | Image centre-crops; label stays readable (min size 110×110 dp declared) |
+| 9 | Wallpaper set, no frame cached yet | Dark screen with the stream name + "Waiting for first frame…"; the frame replaces it on the first successful fetch |
+| 10 | Stream switched while wallpaper is live | The wallpaper follows: the old stream's frame is dropped as soon as the new active stream resolves (a stream change forces a fetch regardless of the 30 min interval) |
 
 ## Verification (Coding Verification Protocol) — results, Dec 4, 2026
 1. `scripts/grab_snapshots.py` — run locally (exit 0; frame 15 s old; mean luma

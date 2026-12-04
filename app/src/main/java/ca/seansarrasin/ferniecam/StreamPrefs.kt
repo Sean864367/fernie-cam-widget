@@ -7,6 +7,9 @@ import android.content.Context
 object StreamPrefs {
 
     private const val PREFS = "streams"
+
+    /** The preferences file name (the wallpaper engine listens on it). */
+    const val PREFS_NAME = PREFS
     private const val KEY_LOCAL = "local_streams"
     private const val KEY_ACTIVE = "active_id"
     private const val KEY_INDEX = "server_index_json"

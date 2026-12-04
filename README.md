@@ -20,9 +20,14 @@ playlist URL carries a ~2-hour token, so frames are extracted server-side:
 
 ## Install (Pixel)
 
-Download `fernie-cam-vc1.apk` from the latest release, open it, allow the
+Download `fernie-cam-vc2.apk` from the latest release, open it, allow the
 install when prompted. Then long-press the home screen → **Widgets** →
 **Fernie Cam** → drag it onto the home screen.
+
+**Live wallpaper (vc2):** open the app → **Set as wallpaper** → **Set
+wallpaper**. Your background becomes the active stream's latest frame,
+refreshed about every 30 minutes; switch streams in the app and the
+wallpaper follows.
 
 ## Adding a server-side stream
 
