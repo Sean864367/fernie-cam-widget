@@ -1,0 +1,95 @@
+# Fernie Cam Widget — Spec
+
+## Purpose
+Single-purpose Android app for Sean's Pixel 10 Pro: a home-screen widget showing the
+live Fernie Fox Hotel webcam (Fernie, BC — faces SW over Hwy 3 / Elk River toward the
+Lizard Range), refreshed automatically, tap to open the live stream page.
+
+## Frame source (discovered 2026-12-04, verified live)
+- The hotel page embeds an **Angelcam** player (camera public id `9kyzn42ey4`,
+  numeric id `121292`). Angelcam exposes **no public snapshot/JPEG endpoint**
+  (all candidate snapshot URLs probed → 404).
+- The Angelcam iframe page (`https://v.angelcam.com/iframe?v=9kyzn42ey4`) contains an
+  **HLS playlist URL** (`https://e1-na8.angelcam.com/cameras/121292/streams/hls/playlist.m3u8?token=<JWT>`,
+  token lifetime ~2 h). The playlist's first segment is a black "loading" slate;
+  seeking ~14 s in yields the real 1920×1080 live frame.
+- **Chosen mechanism: server-side frame extraction.** A GitHub Actions scheduled
+  workflow (every 15 min) in this repo runs `scripts/grab_snapshots.py`
+  (streams configured in `streams.json`; per-stream `<id>.jpg`/`<id>.json` plus
+  `index.json` are published):
+  fetch iframe page → extract fresh playlist URL → fetch playlist → download the
+  newest real "video" MPEG-TS segments (the window also contains a black
+  "loading" slate segment; in-playlist seeking proved unreliable because
+  discontinuities reset timestamps) → extract one frame → downscale to 960 px
+  wide JPEG → force-push as the single commit on the orphan `snapshot` branch
+  (`snapshot.jpg` + `snapshot.json` with the capture timestamp taken from the
+  segment's own timestamp). Near-black frames (mean luma < 40; slate ≈ 16, real
+  night frame ≈ 97) are rejected so a dead camera never overwrites a good frame.
+  The widget then only ever downloads one small JPEG — battery-friendly, no HLS
+  stack in the app, and a dead token can never break the widget.
+- Verified 2026-12-04 10:59 UTC: script exit 0, frame captured 15 s before wall
+  clock (night IR view, snow on Hwy 3), mean luma 96.3.
+
+## Multi-stream behaviour (Sean's requirement, added Dec 4, 2026)
+- One widget, **one active stream**. Tapping the widget opens the app's **picker**.
+- The app keeps a stream list:
+  - **Server streams** — configured in `streams.json` in this repo; the Actions
+    grabber publishes `<id>.jpg` + `<id>.json` per stream plus `index.json` on the
+    `snapshot` branch. The **Fernie Fox Hotel cam is the preloaded first/default**.
+  - **Local streams** — added by Sean in the app (name + URL), stored on-device,
+    removable in the picker. A snapshot-image URL gets a live widget frame
+    immediately; a webpage URL is a tap-through stream (see conflict note).
+- **Picker** (MainActivity): preview of the active stream at top (tap → its live
+  page), then the list — thumbnail, name, status; tap a row to make it the
+  widget's stream; ▶ LIVE opens that stream's page; ✕ removes a local stream.
+- **Known conflict (noted, not hidden):** the frame pipeline is server-side, so a
+  stream Sean adds in the app as a *webpage* URL cannot get extracted frames
+  until it is also added to the server-side `streams.json` — the app says so on
+  the add screen. Direct snapshot-image URLs work fully with no server change.
+
+## App behaviour
+- Package `ca.seansarrasin.ferniecam`, minSdk 26, target/compileSdk 35. Native Kotlin,
+  **zero third-party dependencies** (HttpURLConnection + platform APIs only).
+- **Widget** (`FernieCamWidgetProvider`):
+  - Downloads the active stream's frame (server: `<id>.jpg` on the `snapshot`
+    branch, cache-busted; local: its URL), decodes, centre-crops.
+  - Label bar: stream name + capture time (America/Edmonton) and age, from the
+    stream's meta JSON; falls back to download time if unavailable.
+  - `updatePeriodMillis = 1800000` (30 min — Android's practical floor for
+    battery-friendly periodic widget updates). The server refreshes every 15 min,
+    so the widget is never more than ~45 min behind, typically ~15–30.
+  - Tap anywhere on the widget → opens the picker.
+  - Every downloaded frame is cached per-stream in app-private storage; on any
+    fetch failure the widget shows the **last good frame** with its original
+    timestamp (never blank).
+- Permissions: INTERNET only.
+
+## Failure / edge-case matrix
+| # | Case | Expected behaviour |
+|---|------|--------------------|
+| 1 | Snapshot workflow run fails (Angelcam down/token page changed) | Old snapshot stays on the branch; widget keeps showing it with its true (older) timestamp — staleness is visible, never faked |
+| 2 | Phone offline at widget update | Last cached frame shown with its timestamp; next scheduled update retries |
+| 3 | Snapshot.jpg downloads but is corrupt/truncated | Decode returns null → cached frame kept; no crash, no blank widget |
+| 4 | First install, no cache, no network | Widget shows placeholder text "Fernie Cam — waiting for first frame…" |
+| 5 | Angelcam serves the black "loading" slate as the whole stream (camera offline) | Server script rejects near-black frames (mean luma check) and keeps the previous snapshot instead of publishing black |
+| 6 | Timestamp JSON missing/malformed | Widget falls back to the JPEG's download time for the label |
+| 7 | User taps widget | Live page opens in the browser (no WebView, no in-app player to maintain) |
+| 8 | Widget resized | Image centre-crops; label stays readable (min size 110×110 dp declared) |
+
+## Verification (Coding Verification Protocol)
+1. `scripts/grab_snapshot.py` — run locally and in CI; frame must be a valid JPEG,
+   ≥ 800 px wide, non-black (luma check), and its playlist segment timestamp within
+   10 min of wall clock.
+2. Kotlin unit tests (`app/src/test`) for the pure logic: snapshot URL building,
+   label formatting, staleness text. Run in CI (`testDebugUnitTest`) before the
+   release build; build fails if tests fail.
+3. CI release build must be green; APK inspected with `aapt dump badging`
+   (package, version, permissions = INTERNET only) before the link is reported.
+4. Widget rendering evidence: emulator screenshot if an emulator can be run;
+   otherwise the strongest available substitute, reported honestly as such.
+
+## Signing
+Fresh release keystore generated for this app only, stored at
+`build-logs/ci-keystore/fernie-cam-release.jks` (chmod 600, gitignored) with its
+credentials in the repo's GitHub Actions secrets (same pattern as Peakswell).
+Secrets are never printed in logs or reports.

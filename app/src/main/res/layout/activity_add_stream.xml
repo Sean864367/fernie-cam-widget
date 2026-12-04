@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="#10222B"
+    android:padding="16dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="#FFFFFF"
+        android:textSize="18sp"
+        android:textStyle="bold"
+        android:text="Add a stream" />
+
+    <EditText
+        android:id="@+id/add_name"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:hint="Name (e.g. Lake Louise Cam)"
+        android:textColor="#FFFFFF"
+        android:textColorHint="#7E97A3"
+        android:inputType="text" />
+
+    <EditText
+        android:id="@+id/add_url"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:hint="Stream or page URL (https://…)"
+        android:textColor="#FFFFFF"
+        android:textColorHint="#7E97A3"
+        android:inputType="textUri" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:textColor="#9FB8C4"
+        android:textSize="12sp"
+        android:text="Tip: a snapshot image URL (ending in .jpg) gives a live frame on the widget right away. A webpage URL is added as a tap-through stream — its frame appears once the stream is also added to the server-side list." />
+
+    <Button
+        android:id="@+id/add_save"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:text="Save stream" />
+</LinearLayout>

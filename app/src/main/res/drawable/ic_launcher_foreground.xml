@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- sun -->
+    <path
+        android:fillColor="#FFC94D"
+        android:pathData="M74,26 a9,9 0 1,0 0.1,0 z" />
+    <!-- far ridge -->
+    <path
+        android:fillColor="#7FB2C9"
+        android:pathData="M8,78 L34,48 L48,62 L64,42 L100,78 Z" />
+    <!-- near ridge with snowcap -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M0,88 L26,58 L40,72 L56,54 L78,76 L92,64 L108,88 L108,108 L0,108 Z" />
+    <path
+        android:fillColor="#DCEEF7"
+        android:pathData="M0,88 L26,58 L40,72 L56,54 L78,76 L92,64 L108,88 L108,94 L0,94 Z" />
+</vector>

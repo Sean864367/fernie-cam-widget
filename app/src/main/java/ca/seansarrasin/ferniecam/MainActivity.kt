@@ -1,0 +1,157 @@
+package ca.seansarrasin.ferniecam
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
+import android.widget.Button
+import android.widget.ImageView
+import android.widget.ListView
+import android.widget.TextView
+import android.widget.Toast
+import java.time.Instant
+import java.util.concurrent.Executors
+
+/**
+ * Stream picker — what opens when the widget is tapped.
+ * Tap a row: that stream becomes the widget's stream.
+ * ▶ LIVE opens the stream's page; ✕ removes a user-added stream;
+ * the preview at the top shows the active stream (tap it for the live page).
+ */
+class MainActivity : Activity() {
+
+    private val executor = Executors.newCachedThreadPool()
+    private lateinit var preview: ImageView
+    private lateinit var previewLabel: TextView
+    private lateinit var listView: ListView
+    private var streams: List<CamStream> = emptyList()
+    private var activeId: String? = null
+    private val thumbs = mutableMapOf<String, Bitmap>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        preview = findViewById(R.id.preview)
+        previewLabel = findViewById(R.id.preview_label)
+        listView = findViewById(R.id.stream_list)
+        findViewById<Button>(R.id.add_button).setOnClickListener {
+            startActivity(Intent(this, AddStreamActivity::class.java))
+        }
+        preview.setOnClickListener {
+            activeStream()?.let { openLive(it) }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        reload()
+    }
+
+    private fun activeStream(): CamStream? =
+        Streams.resolveActive(streams, activeId)
+
+    private fun reload() {
+        val nowMillis = System.currentTimeMillis()
+        executor.execute {
+            val loaded = StreamPrefs.loadStreams(this, nowMillis)
+            val active = Streams.resolveActive(loaded, StreamPrefs.activeId(this))
+            val activeSnap = active?.let {
+                SnapshotFetcher.fetch(it, nowMillis)
+                    ?: SnapshotFetcher.loadCache(filesDir, it.id)
+            }
+            if (active != null && activeSnap != null) {
+                SnapshotFetcher.saveCache(filesDir, active.id, activeSnap)
+            }
+            // Preload thumbnails for every row.
+            for (stream in loaded) {
+                val snap = if (stream.id == active?.id) activeSnap
+                    else SnapshotFetcher.fetch(stream, nowMillis)
+                        ?: SnapshotFetcher.loadCache(filesDir, stream.id)
+                if (snap != null) {
+                    SnapshotFetcher.saveCache(filesDir, stream.id, snap)
+                    FernieCamWidgetProvider.decodeDownscaled(snap.imageBytes)
+                        ?.let { thumbs[stream.id] = it }
+                }
+            }
+            runOnUiThread {
+                streams = loaded
+                activeId = active?.id
+                if (active != null && StreamPrefs.activeId(this) != active.id) {
+                    StreamPrefs.setActiveId(this, active.id)
+                }
+                val bmp = active?.let { thumbs[it.id] }
+                if (bmp != null) preview.setImageBitmap(bmp)
+                previewLabel.text = when {
+                    active == null -> "No streams yet — add one below."
+                    activeSnap?.capturedAt != null -> {
+                        val at = activeSnap.capturedAt!!
+                        "${active.name}\n${SnapshotFetcher.timeText(at)} · " +
+                            SnapshotFetcher.ageText(at, Instant.now()) +
+                            " — tap picture for live stream"
+                    }
+                    else -> "${active.name} — tap picture for live stream"
+                }
+                listView.adapter = StreamAdapter()
+                FernieCamWidgetProvider.requestUpdate(this)
+            }
+        }
+    }
+
+    private fun selectStream(stream: CamStream) {
+        StreamPrefs.setActiveId(this, stream.id)
+        activeId = stream.id
+        Toast.makeText(this, "Widget now showing: ${stream.name}", Toast.LENGTH_SHORT).show()
+        reload()
+    }
+
+    private fun removeStream(stream: CamStream) {
+        val remaining = StreamPrefs.localStreams(this).filter { it.id != stream.id }
+        StreamPrefs.saveLocalStreams(this, remaining)
+        if (activeId == stream.id) {
+            StreamPrefs.setActiveId(this, Streams.DEFAULT_SERVER_STREAMS[0].id)
+        }
+        Toast.makeText(this, "Removed: ${stream.name}", Toast.LENGTH_SHORT).show()
+        reload()
+    }
+
+    private fun openLive(stream: CamStream) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(stream.pageUrl)))
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not open ${stream.pageUrl}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private inner class StreamAdapter : BaseAdapter() {
+        override fun getCount(): Int = streams.size
+        override fun getItem(position: Int): CamStream = streams[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val view = convertView ?: layoutInflater.inflate(R.layout.item_stream, parent, false)
+            val stream = getItem(position)
+            val thumb = view.findViewById<ImageView>(R.id.row_thumb)
+            val name = view.findViewById<TextView>(R.id.row_name)
+            val sub = view.findViewById<TextView>(R.id.row_sub)
+            val live = view.findViewById<TextView>(R.id.row_live)
+            val remove = view.findViewById<TextView>(R.id.row_remove)
+
+            thumbs[stream.id]?.let { thumb.setImageBitmap(it) }
+            name.text = if (stream.id == activeId) "● ${stream.name}" else stream.name
+            sub.text = when {
+                stream.id == activeId -> "Showing on widget"
+                stream.removable -> "Added by you"
+                else -> "Live stream"
+            }
+            live.setOnClickListener { openLive(stream) }
+            remove.visibility = if (stream.removable) View.VISIBLE else View.GONE
+            remove.setOnClickListener { removeStream(stream) }
+            view.setOnClickListener { selectStream(stream) }
+            return view
+        }
+    }
+}

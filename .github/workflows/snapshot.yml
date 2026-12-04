@@ -1,0 +1,55 @@
+name: Snapshot refresh
+
+# Server-side frame extraction: Angelcam's HLS token lives ~2 h and there is
+# no snapshot endpoint, so frames are grabbed here and published as plain
+# JPEGs on the `snapshot` branch for the widget to download.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: snapshot-refresh
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main (scripts + config)
+        uses: actions/checkout@v4
+        with:
+          path: main
+
+      - name: Check out previous snapshot branch (frames survive failures)
+        uses: actions/checkout@v4
+        with:
+          ref: snapshot
+          path: out
+        continue-on-error: true
+
+      - name: Ensure output dir exists
+        run: mkdir -p out
+
+      - name: Grab fresh frames
+        working-directory: main
+        run: |
+          ffmpeg -version | head -1
+          python3 scripts/grab_snapshots.py streams.json ../out
+
+      - name: Publish snapshot branch (single orphan commit, force-pushed)
+        working-directory: out
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          rm -rf .git
+          git init -b snapshot .
+          git config user.name "fernie-cam-snapshot-bot"
+          git config user.email "actions@github.com"
+          git add .
+          git commit -m "Snapshot refresh ${{ github.run_id }}"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" snapshot

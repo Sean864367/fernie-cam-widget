@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Grab one live frame per configured stream (see streams.json).
+
+Two stream kinds:
+  angelcam — the provider page embeds an Angelcam player. Angelcam has no
+             public snapshot endpoint, and its HLS playlist URL carries a
+             ~2 h JWT, so: fetch the iframe page -> extract fresh playlist
+             URL -> fetch playlist -> download the newest real "video"
+             MPEG-TS segments (the window also contains a black "loading"
+             slate segment, and in-playlist seeking is unreliable because
+             discontinuities reset timestamps) -> extract one frame.
+  image    — the source URL is a JPEG/PNG snapshot the camera/provider
+             republishes; download, validate, and republish it normalized.
+
+Every frame is validated (decodable, mean luma >= threshold — the Angelcam
+black slate measures ~16, real frames ~97 at night, more in daylight) and
+downscaled to 960 px wide. A stream that fails keeps its previously
+published frame: this script only overwrites on success.
+
+Outputs in the output dir, per stream <id>: <id>.jpg, <id>.json
+({"captured_at_utc": ...}), plus index.json listing all streams that have
+a frame, and snapshot.jpg/snapshot.json as an alias of the first stream.
+
+Usage: grab_snapshots.py [streams.json] [out_dir]
+Exit: 0 if at least one stream updated (or all were already fresh-failed
+but a previous frame exists), 1 if nothing could be published at all.
+"""
+import json
+import re
+import subprocess
+import sys
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) FernieCamSnapshot/1.0"}
+OUT_WIDTH = 960
+SEGMENT_SECONDS = 6
+FRAME_OFFSET_IN_NEWEST = 2
+MIN_MEAN_LUMA = 40.0
+
+
+def fetch_text(url: str) -> str:
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return resp.read().decode("utf-8", "ignore")
+
+
+def fetch_bytes(url: str) -> bytes:
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return resp.read()
+
+
+# ---------------------------------------------------------------- angelcam
+
+def angelcam_playlist_url(iframe_url: str) -> str:
+    html = fetch_text(iframe_url)
+    # The URL is JS-escaped in the page (\/ and \uXXXX sequences).
+    html = html.replace("\\/", "/")
+    html = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), html)
+    m = re.search(r"https://[^\"'\s]+?playlist\.m3u8\?token=[^\"'\s]+", html)
+    if not m:
+        raise RuntimeError("no HLS playlist URL found in Angelcam iframe page")
+    return m.group(0)
+
+
+def parse_video_segments(playlist: str) -> list[tuple[datetime, str]]:
+    lines = [line.strip() for line in playlist.splitlines() if line.strip()]
+    segments: list[tuple[datetime, str]] = []
+    for i, line in enumerate(lines):
+        if not line.startswith("#EXTINF") or i + 1 >= len(lines):
+            continue
+        title = line.split(",", 1)[1] if "," in line else ""
+        if not title.startswith("video"):
+            continue  # "loading" slate segment
+        ts = title.split(";", 2)[-1]
+        start = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        segments.append((start, lines[i + 1]))
+    if not segments:
+        raise RuntimeError("playlist contains no video segments (camera offline?)")
+    return segments
+
+
+def grab_angelcam(stream: dict, tmp_jpg: Path) -> datetime:
+    playlist_url = angelcam_playlist_url(stream["iframe_url"])
+    # Right after a stream (re)start the ~18 s window can hold only "loading"
+    # slate segments for a few seconds; poll briefly for a real video segment.
+    segments: list[tuple[datetime, str]] = []
+    for attempt in range(5):
+        playlist = fetch_text(playlist_url)
+        try:
+            segments = parse_video_segments(playlist)
+            break
+        except RuntimeError:
+            if attempt == 4:
+                raise
+            import time
+            time.sleep(7)
+    base = playlist_url.rsplit("/", 1)[0] + "/"
+    newest_start, _ = segments[-1]
+    chosen = segments[-2:]  # previous + newest, so the decoder has context
+    ts_bytes = b"".join(fetch_bytes(base + path) for _, path in chosen)
+    seek = SEGMENT_SECONDS * (len(chosen) - 1) + FRAME_OFFSET_IN_NEWEST
+    extract_frame_from_ts(ts_bytes, seek, tmp_jpg)
+    return newest_start + timedelta(seconds=FRAME_OFFSET_IN_NEWEST)
+
+
+# ------------------------------------------------------------------- image
+
+def grab_image(stream: dict, tmp_jpg: Path) -> datetime:
+    raw = fetch_bytes(stream["source_url"])
+    tmp_src = tmp_jpg.with_suffix(".src")
+    tmp_src.write_bytes(raw)
+    try:
+        cmd = [
+            "ffmpeg", "-y", "-loglevel", "error", "-i", str(tmp_src),
+            "-frames:v", "1", "-vf", f"scale={OUT_WIDTH}:-2", "-q:v", "4",
+            str(tmp_jpg),
+        ]
+        subprocess.run(cmd, check=True, timeout=60)
+    finally:
+        tmp_src.unlink(missing_ok=True)
+    return datetime.now(timezone.utc)
+
+
+# ------------------------------------------------------------------ shared
+
+def extract_frame_from_ts(ts_bytes: bytes, seek_seconds: int, out_jpg: Path) -> None:
+    tmp_ts = out_jpg.with_suffix(".tmp.ts")
+    tmp_ts.write_bytes(ts_bytes)
+    try:
+        cmd = [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-i", str(tmp_ts),
+            "-ss", str(seek_seconds),
+            "-frames:v", "1",
+            "-vf", f"scale={OUT_WIDTH}:-2",
+            "-q:v", "4",
+            str(out_jpg),
+        ]
+        subprocess.run(cmd, check=True, timeout=120)
+    finally:
+        tmp_ts.unlink(missing_ok=True)
+
+
+def mean_luma(jpg: Path) -> float:
+    cmd = [
+        "ffmpeg", "-loglevel", "error", "-i", str(jpg),
+        "-vf", "format=gray", "-f", "rawvideo", "-",
+    ]
+    raw = subprocess.run(cmd, check=True, capture_output=True, timeout=60).stdout
+    if not raw:
+        raise RuntimeError("could not decode extracted frame")
+    return sum(raw) / len(raw)
+
+
+GRABBERS = {"angelcam": grab_angelcam, "image": grab_image}
+
+
+def main() -> int:
+    config_path = Path(sys.argv[1] if len(sys.argv) > 1 else "streams.json")
+    out_dir = Path(sys.argv[2] if len(sys.argv) > 2 else "out")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    config = json.loads(config_path.read_text())
+    streams = config["streams"]
+
+    updated = 0
+    for stream in streams:
+        sid = stream["id"]
+        tmp_jpg = out_dir / f"{sid}.tmp.jpg"
+        try:
+            captured = GRABBERS[stream["kind"]](stream, tmp_jpg)
+            luma = mean_luma(tmp_jpg)
+            if luma < MIN_MEAN_LUMA:
+                raise RuntimeError(f"near-black frame rejected (mean luma {luma:.1f})")
+            tmp_jpg.replace(out_dir / f"{sid}.jpg")
+            meta = {
+                "captured_at_utc": captured.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "mean_luma": round(luma, 1),
+            }
+            (out_dir / f"{sid}.json").write_text(json.dumps(meta, indent=2) + "\n")
+            updated += 1
+            print(f"OK   {sid} captured {meta['captured_at_utc']} (mean luma {luma:.1f})")
+        except Exception as exc:  # per-stream failure must not kill the run
+            tmp_jpg.unlink(missing_ok=True)
+            print(f"FAIL {sid}: {exc} — keeping previous frame if any")
+
+    # Index of every configured stream that currently has a frame + metadata.
+    index_streams = []
+    for stream in streams:
+        sid = stream["id"]
+        meta_file = out_dir / f"{sid}.json"
+        if (out_dir / f"{sid}.jpg").exists() and meta_file.exists():
+            meta = json.loads(meta_file.read_text())
+            index_streams.append({
+                "id": sid,
+                "name": stream["name"],
+                "page_url": stream["page_url"],
+                "captured_at_utc": meta.get("captured_at_utc"),
+            })
+    (out_dir / "index.json").write_text(
+        json.dumps({"streams": index_streams}, indent=2) + "\n")
+
+    # Back-compat alias: snapshot.jpg/json = first stream's frame.
+    if index_streams:
+        first = index_streams[0]["id"]
+        (out_dir / "snapshot.jpg").write_bytes((out_dir / f"{first}.jpg").read_bytes())
+        (out_dir / "snapshot.json").write_bytes((out_dir / f"{first}.json").read_bytes())
+
+    print(f"{updated}/{len(streams)} streams updated; {len(index_streams)} publishable")
+    return 0 if index_streams else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
