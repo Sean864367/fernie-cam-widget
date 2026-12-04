@@ -30,6 +30,42 @@ Lizard Range), refreshed automatically, tap to open the live stream page.
 - Verified 2026-12-04 10:59 UTC: script exit 0, frame captured 15 s before wall
   clock (night IR view, snow on Hwy 3), mean luma 96.3.
 
+## Server streams (streams.json)
+All sources are **genuine live video feeds** — Sean's standing rule for this
+app (Dec 4, 2026): no periodic-still cameras. Verified live Dec 4, 2026:
+- `fernie-fox` — Fernie Fox Hotel, Angelcam HLS (see above).
+- `fernie-golf` — Fernie Golf Club IP camera, direct motion-JPEG
+  (`http://184.68.127.82:89/mjpg/video.mjpg`); the frame's burned-in clock
+  runs on UTC (the camera's own setting). Grabber kind `mjpeg`.
+- `pass-powderkeg` — Pass Powderkeg SnowCam (Blairmore, AB), a Google Nest
+  public share (`video.nest.com/embedded/live/xoH5x41WHn`). The site's
+  SnowCam page links only to the Nest embed; frames come from the camera's
+  live HLS: the Nest public-token API
+  (`video.nest.com/api/dropcam/cameras.get_by_public_token`) returns
+  `live_stream_host` + `uuid`, and the playlist
+  `https://<host>/nexus_aac/<uuid>/playlist.m3u8?public=<token>` is live
+  video (the still-image `get_image` endpoint 403s headless clients and is
+  not used). Grabber kind `hls`, resolver `nest`. Night frames are IR and
+  very dark (mean luma ~33), so this stream sets `min_luma: 20`.
+- `lethbridge-water-tower` — Lethbridge Water Tower camera (Securcom
+  CityCams, via HDOnTap stream 529396). The HDOnTap page embeds a signed
+  Wowza HLS playlist (`live.hdontap.com/hls/.../playlist.m3u8?t=…&e=…`);
+  the resolver re-reads the page each run for a fresh token. Grabber kind
+  `hls`, resolver `hdontap`.
+- `whoop-up-drive` — Whoop-Up Drive, Lethbridge. **Live-feed test applied:**
+  the City of Lethbridge's official Whoop-Up traffic cameras are
+  stills-only (one image every 2 minutes, per the City's own release) and
+  were **rejected**. The stream used instead is the independent
+  westlethbridgeweather.com camera (Pemmican Lodge, PTZ, live since 2012),
+  whose player is HDRelay: the resolver calls the HDRelay player-profile
+  API for the live `streamUrl` (`east.hdrelay.io/.../index.m3u8`) — genuine
+  live HLS video. Pre-dawn frames are dark (mean luma ~39), so this stream
+  sets `min_luma: 25`.
+- The grabber also tolerates flaky provider APIs: plain fetches retry once,
+  and JSON fetches retry up to 4 times and accept a complete JSON document
+  recovered from an IncompleteRead partial body (HDRelay's chunked
+  responses lose their terminator through some proxies).
+
 ## Multi-stream behaviour (Sean's requirement, added Dec 4, 2026)
 - One widget, **one active stream**. Tapping the widget opens the app's **picker**.
 - The app keeps a stream list:

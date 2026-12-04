@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Grab one live frame per configured stream (see streams.json).
 
-Two stream kinds:
+Stream kinds:
   angelcam — the provider page embeds an Angelcam player. Angelcam has no
              public snapshot endpoint, and its HLS playlist URL carries a
              ~2 h JWT, so: fetch the iframe page -> extract fresh playlist
@@ -11,6 +11,22 @@ Two stream kinds:
              discontinuities reset timestamps) -> extract one frame.
   image    — the source URL is a JPEG/PNG snapshot the camera/provider
              republishes; download, validate, and republish it normalized.
+  mjpeg    — the camera serves a motion-JPEG stream directly; ffmpeg reads
+             the first frame off the wire.
+  hls      — a live HLS stream. A per-provider "resolver" turns the
+             stream's public page/token into a fresh playlist URL:
+               hdontap — playlist URL embedded in the HDOnTap stream page
+               hdrelay — streamUrl from the HDRelay player-profile API
+               nest    — live_stream_host + uuid from the Nest public-share
+                         API (video.nest.com cameras.get_by_public_token);
+                         the playlist needs "?public=<share token>"
+             With no resolver, "playlist_url" is used as-is.
+             ffmpeg then extracts one frame from the live edge.
+
+All sources are genuine live video feeds — no periodic-still cameras
+(Sean's standing rule for this app). A stream may set "min_luma" to
+override the near-black rejection floor (dark night scenes on unlit
+roads/slopes measure below the default 40; a true black slate is ~16).
 
 Every frame is validated (decodable, mean luma >= threshold — the Angelcam
 black slate measures ~16, real frames ~97 at night, more in daylight) and
@@ -25,10 +41,12 @@ Usage: grab_snapshots.py [streams.json] [out_dir]
 Exit: 0 if at least one stream updated (or all were already fresh-failed
 but a previous frame exists), 1 if nothing could be published at all.
 """
+import http.client
 import json
 import re
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -40,16 +58,30 @@ FRAME_OFFSET_IN_NEWEST = 2
 MIN_MEAN_LUMA = 40.0
 
 
+def _fetch_bytes_retry(url: str) -> bytes:
+    # One retry: some provider pages/CDNs occasionally close the connection
+    # mid-body (http.client.IncompleteRead) on the first attempt.
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(url, headers=UA)
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.read()
+        except Exception as exc:
+            last_exc = exc
+            if attempt == 0:
+                import time
+                time.sleep(3)
+    assert last_exc is not None
+    raise last_exc
+
+
 def fetch_text(url: str) -> str:
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return resp.read().decode("utf-8", "ignore")
+    return _fetch_bytes_retry(url).decode("utf-8", "ignore")
 
 
 def fetch_bytes(url: str) -> bytes:
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return resp.read()
+    return _fetch_bytes_retry(url)
 
 
 # ---------------------------------------------------------------- angelcam
@@ -124,7 +156,116 @@ def grab_image(stream: dict, tmp_jpg: Path) -> datetime:
     return datetime.now(timezone.utc)
 
 
+# ------------------------------------------------------------------- mjpeg
+
+def grab_mjpeg(stream: dict, tmp_jpg: Path) -> datetime:
+    started = datetime.now(timezone.utc)
+    extract_frame_from_url(stream["source_url"], tmp_jpg, timeout=90)
+    return started
+
+
+# --------------------------------------------------------------------- hls
+
+def fetch_json(url: str) -> dict:
+    last_exc: Exception | None = None
+    for attempt in range(4):
+        try:
+            return json.loads(_fetch_bytes_retry(url).decode("utf-8", "ignore"))
+        except http.client.IncompleteRead as exc:
+            # Some provider APIs (HDRelay) lose the final chunk terminator
+            # through proxies; if the partial body is already a complete
+            # JSON document, it is safe to use.
+            try:
+                return json.loads(exc.partial.decode("utf-8", "ignore"))
+            except Exception:
+                last_exc = exc
+        except Exception as exc:  # noqa: BLE001 - retried below
+            last_exc = exc
+        if attempt < 3:
+            import time
+            time.sleep(3)
+    assert last_exc is not None
+    raise last_exc
+
+
+def resolve_hdontap(stream: dict) -> str:
+    html = fetch_text(stream["page_url"]).replace("\\u0026", "&")
+    m = re.search(
+        r"https://live\.hdontap\.com/hls/[^\s\"'\\<>]+?/playlist\.m3u8\?[^\s\"'\\<>]+",
+        html)
+    if not m:
+        raise RuntimeError("no HLS playlist URL found in HDOnTap page")
+    return m.group(0)
+
+
+def resolve_hdrelay(stream: dict) -> str:
+    html = fetch_text(stream["page_url"])
+    m = re.search(r"https://watch\.hdrelay\.io/player\.html\?([^\s\"'<>]+)", html)
+    if not m:
+        raise RuntimeError("no HDRelay player iframe found on page")
+    query = m.group(1).replace("&#038;", "&").replace("&amp;", "&")
+    params = urllib.parse.parse_qs(query)
+    cam = params["cam"][0]
+    profile = params["profile"][0]
+    parent = urllib.parse.quote(stream["page_url"], safe="")
+    data = fetch_json(
+        f"https://watch.hdrelay.io/api/player-profile/{cam}/{profile}"
+        f"?parent={parent}")
+    if data.get("camOffline"):
+        raise RuntimeError("HDRelay reports the camera is offline")
+    url = data.get("streamUrl")
+    if not url:
+        raise RuntimeError("HDRelay profile response has no streamUrl")
+    return url
+
+
+def resolve_nest(stream: dict) -> str:
+    token = stream["share_token"]
+    data = fetch_json(
+        "https://video.nest.com/api/dropcam/cameras.get_by_public_token"
+        f"?token={token}")
+    items = data.get("items") or []
+    if not items:
+        raise RuntimeError("Nest public-token lookup returned no camera")
+    cam = items[0]
+    if not cam.get("is_online") or not cam.get("is_streaming"):
+        raise RuntimeError("Nest camera reports offline / not streaming")
+    return (f"https://{cam['live_stream_host']}/nexus_aac/{cam['uuid']}"
+            f"/playlist.m3u8?public={token}")
+
+
+HLS_RESOLVERS = {
+    "hdontap": resolve_hdontap,
+    "hdrelay": resolve_hdrelay,
+    "nest": resolve_nest,
+}
+
+
+def grab_hls(stream: dict, tmp_jpg: Path) -> datetime:
+    resolver = stream.get("resolver")
+    if resolver:
+        playlist_url = HLS_RESOLVERS[resolver](stream)
+    else:
+        playlist_url = stream["playlist_url"]
+    started = datetime.now(timezone.utc)
+    extract_frame_from_url(playlist_url, tmp_jpg, timeout=150)
+    return started
+
+
 # ------------------------------------------------------------------ shared
+
+def extract_frame_from_url(url: str, out_jpg: Path, timeout: int = 120) -> None:
+    cmd = [
+        "ffmpeg", "-y", "-loglevel", "error",
+        "-rw_timeout", "20000000",
+        "-i", url,
+        "-frames:v", "1",
+        "-vf", f"scale={OUT_WIDTH}:-2",
+        "-q:v", "4",
+        str(out_jpg),
+    ]
+    subprocess.run(cmd, check=True, timeout=timeout)
+
 
 def extract_frame_from_ts(ts_bytes: bytes, seek_seconds: int, out_jpg: Path) -> None:
     tmp_ts = out_jpg.with_suffix(".tmp.ts")
@@ -155,7 +296,12 @@ def mean_luma(jpg: Path) -> float:
     return sum(raw) / len(raw)
 
 
-GRABBERS = {"angelcam": grab_angelcam, "image": grab_image}
+GRABBERS = {
+    "angelcam": grab_angelcam,
+    "image": grab_image,
+    "mjpeg": grab_mjpeg,
+    "hls": grab_hls,
+}
 
 
 def main() -> int:
@@ -172,7 +318,8 @@ def main() -> int:
         try:
             captured = GRABBERS[stream["kind"]](stream, tmp_jpg)
             luma = mean_luma(tmp_jpg)
-            if luma < MIN_MEAN_LUMA:
+            min_luma = float(stream.get("min_luma", MIN_MEAN_LUMA))
+            if luma < min_luma:
                 raise RuntimeError(f"near-black frame rejected (mean luma {luma:.1f})")
             tmp_jpg.replace(out_dir / f"{sid}.jpg")
             meta = {
