@@ -113,9 +113,10 @@ class StreamsTest {
 
     @Test
     fun labelFormats_inFernieZone() {
-        // Fri Dec 4, 2026, 11:01 UTC = 4:01 AM MST (UTC-7) in America/Edmonton.
+        // Fri Dec 4, 2026, 11:01 UTC = 5:01 AM in America/Edmonton
+        // (verified against the JDK tzdata: Edmonton offset is -06:00 then).
         val at = Instant.parse("2026-12-04T11:01:19Z")
-        assertEquals("Fri Dec 4, 4:01 AM", SnapshotFetcher.timeText(at, ZoneId.of("America/Edmonton")))
+        assertEquals("Fri Dec 4, 5:01 AM", SnapshotFetcher.timeText(at, ZoneId.of("America/Edmonton")))
     }
 
     @Test
