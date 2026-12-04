@@ -76,17 +76,30 @@ Lizard Range), refreshed automatically, tap to open the live stream page.
 | 7 | User taps widget | Live page opens in the browser (no WebView, no in-app player to maintain) |
 | 8 | Widget resized | Image centre-crops; label stays readable (min size 110×110 dp declared) |
 
-## Verification (Coding Verification Protocol)
-1. `scripts/grab_snapshot.py` — run locally and in CI; frame must be a valid JPEG,
-   ≥ 800 px wide, non-black (luma check), and its playlist segment timestamp within
-   10 min of wall clock.
-2. Kotlin unit tests (`app/src/test`) for the pure logic: snapshot URL building,
-   label formatting, staleness text. Run in CI (`testDebugUnitTest`) before the
-   release build; build fails if tests fail.
-3. CI release build must be green; APK inspected with `aapt dump badging`
-   (package, version, permissions = INTERNET only) before the link is reported.
-4. Widget rendering evidence: emulator screenshot if an emulator can be run;
-   otherwise the strongest available substitute, reported honestly as such.
+## Verification (Coding Verification Protocol) — results, Dec 4, 2026
+1. `scripts/grab_snapshots.py` — run locally (exit 0; frame 15 s old; mean luma
+   96.3) and in CI (snapshot run 47322051911 green; frame luma 97.9). Published
+   `snapshot` branch verified at the exact raw.githubusercontent URLs the widget
+   uses; frame fetched 58 s after capture, visibly live (traffic passing).
+   Two real failure modes were found and fixed during verification: in-playlist
+   seeking landing on the black slate (→ segment-based extraction), and an
+   all-"loading" playlist window right after a stream restart (→ poll/retry).
+2. Kotlin unit tests: **10/10 pass** in CI (`testDebugUnitTest`, run 47322981862)
+   — index parsing, merge/active resolution, local-store round-trip, capture-time
+   parsing, label formatting, age text. (Two early failures were errors in the
+   test's own hand-computed expectation — weekday, then the tzdata offset —
+   each corrected against `date`/JDK ground truth; production logic unchanged.)
+3. CI release build green (run 47322981862, BUILD SUCCESSFUL). APK inspected:
+   `aapt dump badging` → `ca.seansarrasin.ferniecam` vc1 / 1.0, **INTERNET
+   permission only**; manifest tree confirms MainActivity, AddStreamActivity and
+   the `FernieCamWidgetProvider` receiver (APPWIDGET_UPDATE + provider meta-data);
+   `apksigner verify` → **v2 signature valid** against the dedicated keystore.
+4. Widget rendering: no emulator was viable in the sandbox (no KVM, no system
+   images, and stock-launcher widget placement is not adb-automatable), so the
+   evidence is a pixel-faithful composite of the shipped widget layout using the
+   real published frame (`build-logs/widget-composite.jpg`) — layout, label bar,
+   name and time/age text all render as designed. On-device rendering is the one
+   check that completes when Sean installs the APK.
 
 ## Signing
 Fresh release keystore generated for this app only, stored at
