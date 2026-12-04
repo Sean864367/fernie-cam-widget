@@ -115,6 +115,23 @@ Lizard Range), refreshed automatically, tap to open the live stream page.
    name and time/age text all render as designed. On-device rendering is the one
    check that completes when Sean installs the APK.
 
+## Verification — vc2 (wallpaper), Dec 4, 2026
+1. CI release run **47330290104 green** (`testDebugUnitTest assembleRelease`):
+   **20/20 unit tests** — the 10 vc1 tests plus 10 new `WallpaperLogicTest`
+   cases (centre-crop rects for landscape→portrait, portrait→landscape,
+   same-aspect, square destination, centred/in-bounds property; refresh
+   policy: no frame, stream change, fresh, interval elapsed, no timestamp).
+   The crop expectations were cross-checked against IEEE-double arithmetic
+   before committing (the vc1 lesson).
+2. Published APK inspected locally: `ca.seansarrasin.ferniecam` **vc2 / 1.1**,
+   **INTERNET permission only**; manifest tree confirms `CamWallpaperService`
+   with `BIND_WALLPAPER`, the `android.service.wallpaper.WallpaperService`
+   intent-filter and the `android.service.wallpaper` meta-data, alongside the
+   unchanged widget receiver and activities; `apksigner verify` → signature
+   valid, same dedicated keystore as vc1.
+3. On-device check completes when Sean installs vc2 and sets the wallpaper
+   (same sandbox emulator limitation as vc1).
+
 ## Signing
 Fresh release keystore generated for this app only, stored at
 `build-logs/ci-keystore/fernie-cam-release.jks` (chmod 600, gitignored) with its
