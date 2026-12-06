@@ -306,6 +306,38 @@ app (Dec 4, 2026): no periodic-still cameras. Verified live Dec 4, 2026:
    The recovery ladder bounds the risk: worst case is the in-app
    error panel, never a browser bounce.
 
+## Verification — vc5 (back-navigation exit confirmation), Dec 6, 2026
+Sean's standing back-navigation rule (Dec 6, 2026): back inside an app
+returns to the previous in-app screen; only at the root does back ask
+before leaving. Fernie Cam's only silent exit was the picker
+(MainActivity, the root) — the player already returned to the picker on
+back (verified in code: `PlayerActivity` has no back override, so back
+finishes it) and still does. vc5 changes nothing else: no vc4 behaviour
+(fullscreen player, live preview, Angelcam resolve, error panel) was
+touched.
+1. **Change**: `MainActivity` now extends `ComponentActivity`
+   (androidx.activity 1.9.3, added as an explicit dependency) and
+   registers an `OnBackPressedCallback` that shows an AlertDialog —
+   "Leave Fernie Cam?" with **Stay** (dismiss) and **Leave** (finish).
+   Back on the dialog itself dismisses it.
+2. **CI release run 47660850231 green** (`testDebugUnitTest
+   assembleRelease`, BUILD SUCCESSFUL): **35/35 unit tests** — the full
+   vc4 suite unchanged (10 Streams + 10 WallpaperLogic + 11 LiveLinks +
+   4 AngelcamResolver); the Gradle test task fails the build on any
+   failure, and the step is green. CI remains the test route (local
+   Gradle not viable in the sandbox, as vc1–vc4).
+3. **Published APK inspected locally**: `aapt dump badging` →
+   `ca.seansarrasin.ferniecam` **versionCode='5' versionName='1.4'**;
+   `apksigner verify` → **signature valid**, signer certificate SHA-256
+   `d9e31a194760a8b445bc3dd3abdf7c224d77f8a02756a9ad59f408a3fda3f36f`
+   — identical to vc4 (same dedicated keystore). APK 4,392,308 bytes.
+   Published prerelease: tag `apk-vc5-47660850231`, asset
+   `fernie-cam-vc5.apk` —
+   https://github.com/Sean864367/fernie-cam-widget/releases/download/apk-vc5-47660850231/fernie-cam-vc5.apk
+4. On-device confirmation of the back gesture + exit prompt completes
+   when Sean installs vc5 — same sandbox emulator limitation as
+   vc1–vc4.
+
 ## Signing
 Fresh release keystore generated for this app only, stored at
 `build-logs/ci-keystore/fernie-cam-release.jks` (chmod 600, gitignored) with its
