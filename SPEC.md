@@ -207,6 +207,40 @@ app (Dec 4, 2026): no periodic-still cameras. Verified live Dec 4, 2026:
 3. On-device check completes when Sean installs vc2 and sets the wallpaper
    (same sandbox emulator limitation as vc1).
 
+## Verification — vc3 (live player), Dec 5, 2026
+1. **Feeds verified live** from the sandbox before building: all five
+   resolvers returned current URLs; ffprobe confirmed H.264 video on the
+   four HLS feeds (Fox: H.264 + AAC media playlist; Powderkeg: 1080p
+   master playlist; Water Tower: 2688×1520 master playlist; Whoop-Up:
+   704×480 master playlist) and a live frame was pulled from the golf
+   cam's multipart MJPEG (`boundary=myboundary`).
+2. **Grabber** run locally: 5/5 streams OK, every `<id>.json` carries its
+   live URL fields; the scheduled snapshot workflow (run 47599898768,
+   success) republished the snapshot branch in the new format — all five
+   live JSONs re-read from the exact raw.githubusercontent URLs the app
+   uses and confirmed to carry `hls_url`/`mjpeg_url`.
+3. **CI release**: first run (47599904383) failed at
+   `checkDebugAarMetadata` — the pre-AndroidX project had
+   `android.useAndroidX=false`; fixed to `true` (commit ceddd89) and the
+   re-run **47600030912 was green**: `testDebugUnitTest` passed —
+   **27/27 unit tests** (10 vc1 + 10 vc2 wallpaper + 7 new `LiveLinksTest`:
+   HLS/MJPEG parsing, HLS-wins, absent/null/empty/malformed meta, JSON
+   unescaping, fetched-at parsing, retry policy) — and `assembleRelease`
+   BUILD SUCCESSFUL.
+4. **Published APK inspected locally**: `ca.seansarrasin.ferniecam`
+   **vc3 / 1.2**; manifest tree confirms `PlayerActivity` and the
+   `networkSecurityConfig` alongside the unchanged MainActivity,
+   AddStreamActivity, widget receiver and wallpaper service;
+   `apksigner verify` → **v2 signature valid**, signer certificate
+   SHA-256 identical to vc2's (same dedicated keystore). Permissions are
+   no longer INTERNET-only: Media3 adds `ACCESS_NETWORK_STATE` (plus
+   AndroidX's standard dynamic-receiver permission). APK is 3.8 MB
+   (Media3 included, no minification — unchanged build setting).
+5. On-device playback is the one check that completes when Sean installs
+   vc3 (same sandbox emulator limitation as vc1/vc2). The player's
+   retry-once-then-page fallback bounds the risk if a provider feed
+   behaves differently in ExoPlayer than in ffprobe.
+
 ## Signing
 Fresh release keystore generated for this app only, stored at
 `build-logs/ci-keystore/fernie-cam-release.jks` (chmod 600, gitignored) with its
