@@ -1,5 +1,6 @@
 package ca.seansarrasin.ferniecam
 
+import java.time.Duration
 import java.time.Instant
 
 /**
@@ -13,7 +14,14 @@ import java.time.Instant
  *   "mjpeg_url": "http://…/video.mjpg"       (the direct-MJPEG camera)
  * The player re-reads the JSON when it opens — HLS URLs expire (the
  * Angelcam JWT lives ~2 h, the HDOnTap URL is signed) — and once more
- * after a playback error before falling back to the stream's web page.
+ * after a playback error before giving up to an in-app error panel.
+ *
+ * vc4 adds, for the Angelcam stream only:
+ *   "iframe_url": "https://v.angelcam.com/iframe?v=…"  (the embed page)
+ * The snapshot workflow effectively runs every ~6–8 h, so the published
+ * Angelcam URL is usually stale; with the iframe URL the app resolves a
+ * fresh playlist itself whenever the published one is over an hour old
+ * (see shouldResolveFresh / AngelcamResolver).
  */
 object LiveLinks {
 
@@ -54,4 +62,44 @@ object LiveLinks {
      */
     fun retryLink(refetchedJson: String?): LiveLink? =
         refetchedJson?.let { parseLiveLink(it) }
+
+    /** The Angelcam iframe page URL published in the meta JSON (vc4); null if absent. */
+    fun parseIframeUrl(json: String): String? = extractString(json, "iframe_url")
+
+    /**
+     * Whether a published HLS URL is too old to trust. The Angelcam
+     * token lives ~2 h, so a URL resolved over 60 minutes ago (or one
+     * with no resolution time at all) is treated as stale.
+     */
+    fun isHlsStale(fetchedAt: Instant?, now: Instant): Boolean =
+        fetchedAt == null || Duration.between(fetchedAt, now) > Duration.ofMinutes(60)
+
+    /** Everything the player and the picker preview need from one meta JSON read. */
+    data class MetaInfo(
+        val link: LiveLink?,
+        val iframeUrl: String?,
+        val hlsFetchedAt: Instant?,
+    )
+
+    fun parseMeta(json: String): MetaInfo = MetaInfo(
+        link = parseLiveLink(json),
+        iframeUrl = parseIframeUrl(json),
+        hlsFetchedAt = parseHlsFetchedAt(json),
+    )
+
+    /**
+     * True when the meta carries an Angelcam iframe URL and its
+     * published HLS link is stale — the caller should fetch the iframe
+     * page and extract a fresh playlist before playing.
+     */
+    fun shouldResolveFresh(info: MetaInfo, now: Instant): Boolean =
+        info.iframeUrl != null && info.link?.kind == Kind.HLS &&
+            isHlsStale(info.hlsFetchedAt, now)
+
+    /**
+     * The link to play when a fresh resolution was attempted: the fresh
+     * playlist when one was obtained, otherwise the published link.
+     */
+    fun chooseLink(published: LiveLink?, freshPlaylistUrl: String?): LiveLink? =
+        if (freshPlaylistUrl != null) LiveLink(Kind.HLS, freshPlaylistUrl) else published
 }

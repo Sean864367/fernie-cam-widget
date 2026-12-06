@@ -146,6 +146,37 @@ app (Dec 4, 2026): no periodic-still cameras. Verified live Dec 4, 2026:
   brief's expectation that the Nest and city cams would stay tap-out:
   both expose standard HLS after all — the Nest share resolves to a
   public HLS master playlist, and HDOnTap/HDRelay are ordinary HLS.)
+- **Player fixes + live preview (vc4, Sean's reports, Dec 6, 2026)** —
+  three vc3 problems fixed and one feature added:
+  - **True fullscreen.** vc3's player never hid the system bars and
+    kept its title chrome on screen. vc4 enters immersive fullscreen
+    on open (status + navigation bars hidden), the chrome starts
+    hidden, a tap on the video toggles chrome + system bars together,
+    and visible chrome auto-hides after ~3 s. The Media3 controller
+    stays usable for HLS.
+  - **Golf cam fits the frame.** The MJPEG view used `centerCrop`,
+    which zoomed/cropped the picture; it (and every other live view)
+    now uses `fitCenter`.
+  - **Fernie Fox heals itself.** The Angelcam token lives ~2 h but
+    the snapshot workflow effectively runs every ~6–8 h (GitHub
+    throttles the 15-min schedule), so the published `hls_url` was
+    usually expired (verified Dec 6: HTTP 401) and vc3 bounced to the
+    browser. The grabber now also publishes `iframe_url` in the Fox
+    meta; when the published link is over 60 min old the app fetches
+    the Angelcam iframe page and extracts a fresh playlist itself
+    (`AngelcamResolver`, mirroring the grabber's extraction), with one
+    more fresh resolve after a playback error before re-reading the
+    meta. Final failure shows an **in-app error panel** (Retry /
+    Open stream page) — the player never auto-opens the browser.
+  - **The picker preview streams live.** The preview at the top of
+    the picker is now a layered container (HLS `PlayerView` / MJPEG
+    view under the snapshot): on resume and on every stream switch it
+    loads the active server stream's meta with the same freshness
+    logic as the player and plays it (muted); the snapshot stays on
+    top while connecting and returns on any failure. Playback stops
+    on pause and on stream switches. Local streams keep the
+    snapshot-only preview. `MjpegStreamer` was extracted to its own
+    file so both activities share it.
 
 ## Failure / edge-case matrix
 | # | Case | Expected behaviour |
@@ -160,9 +191,10 @@ app (Dec 4, 2026): no periodic-still cameras. Verified live Dec 4, 2026:
 | 8 | Widget resized | Image centre-crops; label stays readable (min size 110×110 dp declared) |
 | 9 | Wallpaper set, no frame cached yet | Dark screen with the stream name + "Waiting for first frame…"; the frame replaces it on the first successful fetch |
 | 10 | Stream switched while wallpaper is live | The wallpaper follows: the old stream's frame is dropped as soon as the new active stream resolves (a stream change forces a fetch regardless of the 30 min interval) |
-| 11 | Player opens, meta JSON has no live URL (grabber has not published one yet) | Player falls back to opening the stream's web page, with a toast saying live playback is unavailable |
-| 12 | HLS playback errors (e.g. Angelcam JWT expired since the last grabber run) | Player re-reads the meta JSON once and retries with the URL it now carries; a second failure falls back to the stream's page |
-| 13 | MJPEG stream stalls/ends mid-play | Same retry-once-then-page policy as HLS |
+| 11 | Player opens, meta JSON has no live URL (grabber has not published one yet) | Player shows the in-app error panel (Retry / Open stream page); it never auto-opens the browser (vc4 — vc3 opened the page with a toast) |
+| 12 | HLS playback errors (e.g. Angelcam JWT expired since the last grabber run) | Player resolves a fresh Angelcam playlist from the iframe page when one is published and not yet tried, then re-reads the meta JSON once and retries; final failure shows the error panel (vc4) |
+| 13 | MJPEG stream stalls/ends mid-play | Same recovery ladder as HLS, ending at the error panel |
+| 15 | Picker preview live playback fails or is still connecting | The snapshot still shows in the preview; the picker is unaffected (vc4) |
 | 14 | Player open, app backgrounded | Playback stops (player released / MJPEG reader stopped); returning to the player resumes from the live edge — no background playback |
 
 ## Verification (Coding Verification Protocol) — results, Dec 4, 2026

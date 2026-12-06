@@ -1,7 +1,9 @@
 package ca.seansarrasin.ferniecam
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 
@@ -85,5 +87,61 @@ class LiveLinksTest {
         assertNull(LiveLinks.retryLink("""{"captured_at_utc": "2026-12-05T09:15:00Z"}"""))
         val link = LiveLinks.retryLink(hlsMeta)
         assertEquals(LiveLinks.Kind.HLS, link?.kind)
+    }
+
+    // vc4: the grabber also publishes the Angelcam iframe URL so the app
+    // can resolve a fresh playlist itself (shape as grab_snapshots.py
+    // publishes it).
+    private val angelcamMeta = """
+        {
+          "captured_at_utc": "2026-12-06T09:15:00Z",
+          "mean_luma": 95.5,
+          "hls_url": "https://e1-na8.angelcam.com/cameras/121292/streams/hls/playlist.m3u8?token=abc123",
+          "hls_fetched_at_utc": "2026-12-06T09:15:02Z",
+          "iframe_url": "https://v.angelcam.com/iframe?v=9kyzn42ey4"
+        }
+    """.trimIndent()
+
+    @Test
+    fun parseIframeUrl_presentAndAbsent() {
+        assertEquals(
+            "https://v.angelcam.com/iframe?v=9kyzn42ey4",
+            LiveLinks.parseIframeUrl(angelcamMeta),
+        )
+        assertNull(LiveLinks.parseIframeUrl(hlsMeta))
+        assertNull(LiveLinks.parseIframeUrl(mjpegMeta))
+        assertNull(LiveLinks.parseIframeUrl("{}"))
+    }
+
+    @Test
+    fun isHlsStale_boundaries() {
+        val fetchedAt = Instant.parse("2026-12-06T09:15:02Z")
+        assertFalse(LiveLinks.isHlsStale(fetchedAt, fetchedAt.plusSeconds(59 * 60)))
+        assertFalse(LiveLinks.isHlsStale(fetchedAt, fetchedAt.plusSeconds(60 * 60)))
+        assertTrue(LiveLinks.isHlsStale(fetchedAt, fetchedAt.plusSeconds(61 * 60)))
+        assertTrue(LiveLinks.isHlsStale(null, fetchedAt))
+    }
+
+    @Test
+    fun shouldResolveFresh_decision() {
+        val now = Instant.parse("2026-12-06T12:00:00Z")
+        // Angelcam meta with a stale published link → resolve fresh.
+        assertTrue(LiveLinks.shouldResolveFresh(LiveLinks.parseMeta(angelcamMeta), now))
+        // Angelcam meta read within the hour → published link is fine.
+        val freshAt = Instant.parse("2026-12-06T09:15:02Z").plusSeconds(30 * 60)
+        assertFalse(LiveLinks.shouldResolveFresh(LiveLinks.parseMeta(angelcamMeta), freshAt))
+        // No iframe URL published (other HLS streams, MJPEG) → never.
+        assertFalse(LiveLinks.shouldResolveFresh(LiveLinks.parseMeta(hlsMeta), now))
+        assertFalse(LiveLinks.shouldResolveFresh(LiveLinks.parseMeta(mjpegMeta), now))
+    }
+
+    @Test
+    fun chooseLink_freshWinsElsePublished() {
+        val published = LiveLinks.parseLiveLink(hlsMeta)
+        val fresh = LiveLinks.chooseLink(published, "https://e1/fresh/playlist.m3u8?token=new")
+        assertEquals(LiveLinks.Kind.HLS, fresh?.kind)
+        assertEquals("https://e1/fresh/playlist.m3u8?token=new", fresh?.url)
+        assertEquals(published, LiveLinks.chooseLink(published, null))
+        assertNull(LiveLinks.chooseLink(null, null))
     }
 }

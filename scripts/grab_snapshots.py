@@ -127,6 +127,9 @@ def grab_angelcam(stream: dict, tmp_jpg: Path, live: dict) -> datetime:
     playlist_url = angelcam_playlist_url(stream["iframe_url"])
     live["hls_url"] = playlist_url
     live["hls_fetched_at_utc"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # vc4: the app resolves a fresh playlist from this page itself when
+    # the published hls_url has gone stale (token ~2 h, runs ~6-8 h apart).
+    live["iframe_url"] = stream["iframe_url"]
     # Right after a stream (re)start the ~18 s window can hold only "loading"
     # slate segments for a few seconds; poll briefly for a real video segment.
     segments: list[tuple[datetime, str]] = []

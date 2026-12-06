@@ -15,6 +15,11 @@ import android.widget.ImageView
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import java.time.Instant
 import java.util.concurrent.Executors
 
@@ -25,21 +30,39 @@ import java.util.concurrent.Executors
  * server streams — they publish a playable URL in their meta JSON;
  * user-added streams have no meta JSON and open their page instead.
  * ✕ removes a user-added stream.
+ *
+ * Since vc4 the preview at the top also streams the active server
+ * stream live (same link loading as the fullscreen player, including
+ * the fresh Angelcam resolve); the snapshot still shows while the
+ * stream connects and whenever live playback is unavailable. Local
+ * streams keep the snapshot-only preview.
  */
 class MainActivity : Activity() {
 
     private val executor = Executors.newCachedThreadPool()
+    private lateinit var previewContainer: View
     private lateinit var preview: ImageView
+    private lateinit var previewPlayer: PlayerView
+    private lateinit var previewMjpeg: ImageView
     private lateinit var previewLabel: TextView
     private lateinit var listView: ListView
     private var streams: List<CamStream> = emptyList()
     private var activeId: String? = null
     private val thumbs = mutableMapOf<String, Bitmap>()
 
+    private var previewExo: ExoPlayer? = null
+    private var previewStreamer: MjpegStreamer? = null
+
+    /** Bumped on every preview stop/start; stale async work checks it. */
+    private var previewGeneration = 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        previewContainer = findViewById(R.id.preview_container)
         preview = findViewById(R.id.preview)
+        previewPlayer = findViewById(R.id.preview_player)
+        previewMjpeg = findViewById(R.id.preview_mjpeg)
         previewLabel = findViewById(R.id.preview_label)
         listView = findViewById(R.id.stream_list)
         findViewById<Button>(R.id.add_button).setOnClickListener {
@@ -48,7 +71,7 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.wallpaper_button).setOnClickListener {
             openWallpaperPicker()
         }
-        preview.setOnClickListener {
+        previewContainer.setOnClickListener {
             activeStream()?.let { playOrOpen(it) }
         }
     }
@@ -56,6 +79,11 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         reload()
+    }
+
+    override fun onPause() {
+        stopPreviewPlayback()
+        super.onPause()
     }
 
     private fun activeStream(): CamStream? =
@@ -104,8 +132,99 @@ class MainActivity : Activity() {
                 }
                 listView.adapter = StreamAdapter()
                 FernieCamWidgetProvider.requestUpdate(this)
+                if (active != null) startPreviewPlayback(active) else stopPreviewPlayback()
             }
         }
+    }
+
+    // ---------------------------------------------------------- live preview
+
+    /**
+     * Stream the active server stream live in the preview area. The
+     * snapshot stays on top while connecting and comes back on any
+     * failure — the preview is best-effort and never blocks the picker.
+     */
+    private fun startPreviewPlayback(stream: CamStream) {
+        stopPreviewPlayback()
+        val metaUrl = stream.metaUrl ?: return // local streams: snapshot only
+        val generation = previewGeneration
+        executor.execute {
+            val loaded = LiveLinkLoader.fetchMeta(metaUrl)
+            var link = loaded?.info?.link
+            if (loaded != null && LiveLinks.shouldResolveFresh(loaded.info, Instant.now())) {
+                val fresh = loaded.info.iframeUrl?.let {
+                    LiveLinkLoader.resolveFreshPlaylist(it)
+                }
+                link = LiveLinks.chooseLink(link, fresh)
+            }
+            val resolved = link
+            runOnUiThread {
+                if (isFinishing || generation != previewGeneration) return@runOnUiThread
+                if (stream.id != activeId || resolved == null) return@runOnUiThread
+                when (resolved.kind) {
+                    LiveLinks.Kind.HLS -> startPreviewHls(resolved.url, generation)
+                    LiveLinks.Kind.MJPEG -> startPreviewMjpeg(resolved.url, generation)
+                }
+            }
+        }
+    }
+
+    private fun startPreviewHls(url: String, generation: Int) {
+        val exo = ExoPlayer.Builder(this).build()
+        previewExo = exo
+        previewPlayer.player = exo
+        previewPlayer.visibility = View.VISIBLE
+        exo.volume = 0f // preview is muted; the fullscreen player is not
+        exo.addListener(object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                if (generation == previewGeneration) preview.visibility = View.GONE
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                if (generation == previewGeneration) stopPreviewPlayback()
+            }
+        })
+        exo.setMediaItem(MediaItem.fromUri(url))
+        exo.prepare()
+        exo.playWhenReady = true
+    }
+
+    private fun startPreviewMjpeg(url: String, generation: Int) {
+        val streamer = MjpegStreamer(
+            url = url,
+            onFrame = { bmp ->
+                runOnUiThread {
+                    if (isFinishing || generation != previewGeneration) return@runOnUiThread
+                    previewMjpeg.setImageBitmap(bmp)
+                    if (previewMjpeg.visibility != View.VISIBLE) {
+                        previewMjpeg.visibility = View.VISIBLE
+                        preview.visibility = View.GONE
+                    }
+                }
+            },
+            onError = {
+                runOnUiThread {
+                    if (generation == previewGeneration) stopPreviewPlayback()
+                }
+            },
+        )
+        previewStreamer = streamer
+        streamer.start()
+    }
+
+    /** Stop preview playback and put the snapshot back on top. */
+    private fun stopPreviewPlayback() {
+        previewGeneration++
+        previewExo?.release()
+        previewExo = null
+        previewStreamer?.stop()
+        previewStreamer = null
+        if (::previewPlayer.isInitialized) {
+            previewPlayer.player = null
+            previewPlayer.visibility = View.GONE
+        }
+        if (::previewMjpeg.isInitialized) previewMjpeg.visibility = View.GONE
+        if (::preview.isInitialized) preview.visibility = View.VISIBLE
     }
 
     private fun selectStream(stream: CamStream) {

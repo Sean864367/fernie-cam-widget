@@ -2,41 +2,47 @@ package ca.seansarrasin.ferniecam
 
 import android.app.Activity
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import java.io.BufferedInputStream
-import java.io.ByteArrayOutputStream
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
+import java.time.Instant
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 /**
- * In-app live player (vc3).
+ * In-app live player (vc3; fullscreen + self-healing links in vc4).
  *
  * Server streams publish their current live-playback URL in their meta
  * JSON (<id>.json on the snapshot branch — see LiveLinks). This screen
  * re-reads that JSON when it opens, then plays the stream in-app:
- * HLS via Media3 ExoPlayer, the one direct-MJPEG camera via a small
- * multipart-JPEG reader. On a playback error it re-reads the JSON once
- * and retries (the usual cause is an expired HLS token); a second
- * failure — or no live link at all — falls back to today's behaviour:
- * the stream's web page opens in the browser.
+ * HLS via Media3 ExoPlayer, the one direct-MJPEG camera via the shared
+ * MjpegStreamer. The Angelcam stream's published URL is usually
+ * expired (token ~2 h, snapshot runs ~6–8 h apart), so when the meta
+ * carries the Angelcam iframe URL and the published link is stale, the
+ * player resolves a fresh playlist from the iframe page itself — and
+ * tries that once more after a playback error before re-reading the
+ * meta. When every attempt fails it shows an in-app error panel with
+ * Retry / Open-stream-page buttons; it never bounces to the browser
+ * on its own (vc3 behaviour Sean asked to drop).
  *
- * These cameras are silent; no audio handling is needed. The player is
- * deliberately simple: stream name, close button, tap for the standard
- * playback controls, works in portrait or landscape.
+ * The player is true fullscreen: system bars hidden, the title/close
+ * chrome starts hidden, a tap on the video toggles chrome + system
+ * bars, and visible chrome auto-hides after ~3 s. These cameras are
+ * silent; no audio handling is needed.
  */
 class PlayerActivity : Activity() {
 
@@ -44,14 +50,17 @@ class PlayerActivity : Activity() {
         const val EXTRA_NAME = "ca.seansarrasin.ferniecam.extra.NAME"
         const val EXTRA_PAGE_URL = "ca.seansarrasin.ferniecam.extra.PAGE_URL"
         const val EXTRA_META_URL = "ca.seansarrasin.ferniecam.extra.META_URL"
+        private const val CHROME_HIDE_DELAY_MS = 3_000L
     }
 
     private val executor = Executors.newCachedThreadPool()
+    private val chromeHandler = Handler(Looper.getMainLooper())
 
     private lateinit var playerView: PlayerView
     private lateinit var mjpegView: ImageView
     private lateinit var chrome: View
     private lateinit var statusText: TextView
+    private lateinit var errorPanel: View
 
     private var streamName = "Live stream"
     private var pageUrl = ""
@@ -60,8 +69,38 @@ class PlayerActivity : Activity() {
     private var player: ExoPlayer? = null
     private var mjpeg: MjpegStreamer? = null
     private var currentLink: LiveLinks.LiveLink? = null
-    private var retried = false
+    private var metaInfo: LiveLinks.MetaInfo? = null
+    private var freshResolveTried = false
+    private var metaRefetchTried = false
     private var gaveUp = false
+    private var chromeVisible = false
+
+    private var tapDownAt = 0L
+    private var tapDownX = 0f
+    private var tapDownY = 0f
+
+    private val hideChromeRunnable = Runnable { setChromeVisible(false) }
+
+    /**
+     * Tap detector layered over the video views: a quick, small touch
+     * toggles the chrome. Returns false so the views keep their own
+     * touch handling (the Media3 controller stays usable for HLS).
+     */
+    private val videoTapListener = View.OnTouchListener { _, event ->
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                tapDownAt = event.eventTime
+                tapDownX = event.x
+                tapDownY = event.y
+            }
+            MotionEvent.ACTION_UP -> {
+                val quick = event.eventTime - tapDownAt < 300
+                val still = abs(event.x - tapDownX) + abs(event.y - tapDownY) < 24f
+                if (quick && still) setChromeVisible(!chromeVisible)
+            }
+        }
+        false
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,19 +109,24 @@ class PlayerActivity : Activity() {
         mjpegView = findViewById(R.id.mjpeg_view)
         chrome = findViewById(R.id.player_chrome)
         statusText = findViewById(R.id.player_status)
+        errorPanel = findViewById(R.id.player_error)
         streamName = intent.getStringExtra(EXTRA_NAME) ?: "Live stream"
         pageUrl = intent.getStringExtra(EXTRA_PAGE_URL) ?: ""
         metaUrl = intent.getStringExtra(EXTRA_META_URL)
         findViewById<TextView>(R.id.player_title).text = streamName
         findViewById<View>(R.id.player_close).setOnClickListener { finish() }
-        mjpegView.setOnClickListener {
-            chrome.visibility = if (chrome.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        }
+        findViewById<Button>(R.id.player_error_retry).setOnClickListener { retryFromError() }
+        findViewById<Button>(R.id.player_error_open_page).setOnClickListener { openStreamPage() }
+        playerView.setOnTouchListener(videoTapListener)
+        mjpegView.setOnTouchListener(videoTapListener)
+        chrome.visibility = View.GONE
+        enterFullscreen()
         loadLinkAndPlay()
     }
 
     override fun onResume() {
         super.onResume()
+        if (!chromeVisible) enterFullscreen()
         // After a pause (which stops playback), resume from the live edge.
         val link = currentLink
         if (link != null && !gaveUp && player == null && mjpeg == null) {
@@ -96,8 +140,57 @@ class PlayerActivity : Activity() {
     }
 
     override fun onDestroy() {
+        chromeHandler.removeCallbacks(hideChromeRunnable)
         releasePlayback()
         super.onDestroy()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !chromeVisible) enterFullscreen()
+    }
+
+    // ------------------------------------------------------------- fullscreen
+
+    private fun enterFullscreen() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.let { controller ->
+                controller.hide(
+                    WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
+                )
+                controller.systemBarsBehavior =
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility =
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        }
+    }
+
+    private fun showSystemBars() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.show(
+                WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        }
+    }
+
+    /** Chrome and system bars move together; visible chrome auto-hides. */
+    private fun setChromeVisible(visible: Boolean) {
+        chromeVisible = visible
+        chrome.visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible) showSystemBars() else enterFullscreen()
+        chromeHandler.removeCallbacks(hideChromeRunnable)
+        if (visible) chromeHandler.postDelayed(hideChromeRunnable, CHROME_HIDE_DELAY_MS)
     }
 
     // ------------------------------------------------------------ link loading
@@ -105,23 +198,28 @@ class PlayerActivity : Activity() {
     private fun loadLinkAndPlay() {
         val meta = metaUrl
         if (meta == null) {
-            fallbackToPage()
+            showErrorPanel()
             return
         }
         showStatus("Loading live stream…")
         executor.execute {
-            val link = fetchLink(meta)
+            val loaded = LiveLinkLoader.fetchMeta(meta)
+            var link = loaded?.info?.link
+            var freshTried = false
+            if (loaded != null && LiveLinks.shouldResolveFresh(loaded.info, Instant.now())) {
+                freshTried = true
+                val fresh = loaded.info.iframeUrl?.let {
+                    LiveLinkLoader.resolveFreshPlaylist(it)
+                }
+                link = LiveLinks.chooseLink(link, fresh)
+            }
             runOnUiThread {
                 if (isFinishing || gaveUp) return@runOnUiThread
-                if (link == null) fallbackToPage() else startPlayback(link)
+                if (loaded != null) metaInfo = loaded.info
+                freshResolveTried = freshTried
+                if (link == null) showErrorPanel() else startPlayback(link)
             }
         }
-    }
-
-    private fun fetchLink(meta: String): LiveLinks.LiveLink? {
-        val json = SnapshotFetcher.download("$meta?t=${System.currentTimeMillis()}")
-            ?.toString(Charsets.UTF_8) ?: return null
-        return LiveLinks.parseLiveLink(json)
     }
 
     // --------------------------------------------------------------- playback
@@ -175,45 +273,77 @@ class PlayerActivity : Activity() {
         streamer.start()
     }
 
-    /** One retry with a freshly read meta JSON, then the page fallback. */
+    /**
+     * Recovery ladder after a playback error: (1) a fresh Angelcam
+     * resolve when an iframe URL is known and one hasn't been tried;
+     * (2) one re-read of the meta JSON; (3) the in-app error panel.
+     */
     private fun onPlaybackFailed() {
         if (gaveUp || isFinishing) return
         releasePlayback()
-        val meta = metaUrl
-        if (retried || meta == null) {
-            fallbackToPage()
+        val iframe = metaInfo?.iframeUrl
+        if (iframe != null && !freshResolveTried) {
+            freshResolveTried = true
+            showStatus("Reconnecting…")
+            executor.execute {
+                val fresh = LiveLinkLoader.resolveFreshPlaylist(iframe)
+                runOnUiThread {
+                    if (isFinishing || gaveUp) return@runOnUiThread
+                    val link = LiveLinks.chooseLink(null, fresh)
+                    if (link == null) refetchMetaAndRetry() else startPlayback(link)
+                }
+            }
             return
         }
-        retried = true
+        refetchMetaAndRetry()
+    }
+
+    private fun refetchMetaAndRetry() {
+        val meta = metaUrl
+        if (meta == null || metaRefetchTried) {
+            showErrorPanel()
+            return
+        }
+        metaRefetchTried = true
         showStatus("Reconnecting…")
         executor.execute {
-            val json = SnapshotFetcher.download("$meta?t=${System.currentTimeMillis()}")
-                ?.toString(Charsets.UTF_8)
-            val link = LiveLinks.retryLink(json)
+            val loaded = LiveLinkLoader.fetchMeta(meta)
             runOnUiThread {
                 if (isFinishing || gaveUp) return@runOnUiThread
-                if (link == null) fallbackToPage() else startPlayback(link)
+                if (loaded != null) metaInfo = loaded.info
+                val link = loaded?.info?.link
+                if (link == null) showErrorPanel() else startPlayback(link)
             }
         }
     }
 
-    private fun fallbackToPage() {
+    // ------------------------------------------------------------- error panel
+
+    private fun showErrorPanel() {
         if (gaveUp) return
         gaveUp = true
         releasePlayback()
-        Toast.makeText(
-            this,
-            "Live playback unavailable — opening the stream page",
-            Toast.LENGTH_LONG,
-        ).show()
-        if (pageUrl.isNotEmpty()) {
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pageUrl)))
-            } catch (e: Exception) {
-                // Nothing sensible left to open; the toast already explained.
-            }
+        showStatus(null)
+        errorPanel.visibility = View.VISIBLE
+    }
+
+    private fun retryFromError() {
+        errorPanel.visibility = View.GONE
+        gaveUp = false
+        freshResolveTried = false
+        metaRefetchTried = false
+        currentLink = null
+        loadLinkAndPlay()
+    }
+
+    /** The old vc3 fallback, now only on an explicit tap. */
+    private fun openStreamPage() {
+        if (pageUrl.isEmpty()) return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pageUrl)))
+        } catch (e: Exception) {
+            // Nothing sensible left to open; the panel stays up.
         }
-        finish()
     }
 
     private fun releasePlayback() {
@@ -231,111 +361,5 @@ class PlayerActivity : Activity() {
             statusText.text = text
             statusText.visibility = View.VISIBLE
         }
-    }
-}
-
-/**
- * Minimal motion-JPEG reader for the one camera that serves raw MJPEG
- * (multipart/x-mixed-replace): scan the byte stream for JPEG SOI/EOI
- * markers and decode each complete frame. Frames are decoded as they
- * arrive; the camera's rate is a few fps, which this handles comfortably.
- */
-private class MjpegStreamer(
-    private val url: String,
-    private val onFrame: (Bitmap) -> Unit,
-    private val onError: () -> Unit,
-) {
-    @Volatile
-    private var running = false
-    private var thread: Thread? = null
-    @Volatile
-    private var connection: HttpURLConnection? = null
-
-    fun start() {
-        running = true
-        thread = Thread { run() }.apply { isDaemon = true; start() }
-    }
-
-    fun stop() {
-        running = false
-        try {
-            connection?.disconnect()
-        } catch (e: Exception) {
-            // Best effort; the read loop also checks `running`.
-        }
-        thread = null
-    }
-
-    private fun run() {
-        var failed = false
-        try {
-            val conn = URL(url).openConnection() as HttpURLConnection
-            connection = conn
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 30_000
-            conn.setRequestProperty("User-Agent", "FernieCamWidget/1.2 (Android)")
-            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
-                throw IOException("HTTP ${conn.responseCode}")
-            }
-            val input = BufferedInputStream(conn.inputStream, 64 * 1024)
-            val buffer = ByteArrayOutputStream()
-            val chunk = ByteArray(16 * 1024)
-            while (running) {
-                val n = input.read(chunk)
-                if (n < 0) throw IOException("stream ended")
-                buffer.write(chunk, 0, n)
-                drainFrames(buffer)
-                if (buffer.size() > MAX_BUFFER_BYTES) buffer.reset()
-            }
-        } catch (e: Exception) {
-            failed = running
-        } finally {
-            try {
-                connection?.disconnect()
-            } catch (e: Exception) {
-                // Ignore.
-            }
-        }
-        if (failed) onError()
-    }
-
-    /** Decode and emit every complete JPEG currently in the buffer. */
-    private fun drainFrames(buffer: ByteArrayOutputStream) {
-        while (true) {
-            val bytes = buffer.toByteArray()
-            val soi = indexOf(bytes, SOI)
-            if (soi < 0) {
-                buffer.reset()
-                return
-            }
-            val eoi = indexOf(bytes, EOI, from = soi + 2)
-            if (eoi < 0) {
-                // Partial frame: keep from the SOI onward and wait for more.
-                buffer.reset()
-                buffer.write(bytes, soi, bytes.size - soi)
-                return
-            }
-            val frame = bytes.copyOfRange(soi, eoi + 2)
-            buffer.reset()
-            buffer.write(bytes, eoi + 2, bytes.size - (eoi + 2))
-            if (!running) return
-            val bmp = BitmapFactory.decodeByteArray(frame, 0, frame.size)
-            if (bmp != null) onFrame(bmp)
-        }
-    }
-
-    private fun indexOf(bytes: ByteArray, pattern: ByteArray, from: Int = 0): Int {
-        var i = from
-        while (i + pattern.size <= bytes.size) {
-            if (bytes[i] == pattern[0] && bytes[i + 1] == pattern[1]) return i
-            i++
-        }
-        return -1
-    }
-
-    companion object {
-        private val SOI = byteArrayOf(0xFF.toByte(), 0xD8.toByte())
-        private val EOI = byteArrayOf(0xFF.toByte(), 0xD9.toByte())
-        private const val MAX_BUFFER_BYTES = 8 * 1024 * 1024
     }
 }

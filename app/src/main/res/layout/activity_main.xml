@@ -1,17 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:background="#10222B">
 
-    <ImageView
-        android:id="@+id/preview"
+    <FrameLayout
+        android:id="@+id/preview_container"
         android:layout_width="match_parent"
         android:layout_height="230dp"
-        android:scaleType="centerCrop"
-        android:background="#000000"
-        android:contentDescription="Current frame of the active stream" />
+        android:background="#000000">
+
+        <androidx.media3.ui.PlayerView
+            android:id="@+id/preview_player"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone"
+            app:resize_mode="fit"
+            app:use_controller="false" />
+
+        <ImageView
+            android:id="@+id/preview_mjpeg"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:visibility="gone"
+            android:contentDescription="Live camera picture" />
+
+        <ImageView
+            android:id="@+id/preview"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="fitCenter"
+            android:contentDescription="Current frame of the active stream" />
+    </FrameLayout>
 
     <TextView
         android:id="@+id/preview_label"
