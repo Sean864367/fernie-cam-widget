@@ -273,6 +273,39 @@ app (Dec 4, 2026): no periodic-still cameras. Verified live Dec 4, 2026:
    retry-once-then-page fallback bounds the risk if a provider feed
    behaves differently in ExoPlayer than in ffprobe.
 
+## Verification — vc4 (fullscreen, Angelcam self-heal, live preview), Dec 6, 2026
+1. **Diagnosis re-verified before building:** the then-current published
+   Fox `hls_url` returned **HTTP 401** (token dead — fetched ~5 h
+   earlier; the grabber's own comment puts the token life at ~2 h and
+   the snapshot runs that day landed ~6–8 h apart), the player layout
+   had no fullscreen handling, and the MJPEG view was `centerCrop`.
+2. **CI release run 47654594430 green** (`testDebugUnitTest
+   assembleRelease`, BUILD SUCCESSFUL): **35/35 unit tests** — the 27
+   vc1–vc3 tests plus 8 new (4 `AngelcamResolverTest`: JS-escaped
+   `\/`/`\u0026` extraction, plain URL, absent → null, first-match
+   wins; 4 new `LiveLinksTest`: `iframe_url` parsing, `isHlsStale`
+   59/60/61-min + null boundaries, the fresh-resolve decision, the
+   fresh-vs-published link choice). Local Gradle is not viable in the
+   sandbox (no JDK on PATH / daemon TCP blocked), so CI is the test
+   route, as with vc1–vc3.
+3. **Published APK inspected locally**: `ca.seansarrasin.ferniecam`
+   **vc4 / 1.3**; manifest tree confirms MainActivity,
+   AddStreamActivity, PlayerActivity, CamWallpaperService and the
+   widget receiver; permissions unchanged (INTERNET +
+   ACCESS_NETWORK_STATE); `apksigner verify` → **v2 signature valid**,
+   signer certificate SHA-256 identical to vc3's (same dedicated
+   keystore). APK 3.8 MB.
+4. **Grabber change live**: snapshot run 47654599656 (workflow_dispatch,
+   success) republished the branch; `fernie-fox.json` re-read from the
+   exact raw.githubusercontent URL the app uses now carries
+   `iframe_url` (`https://v.angelcam.com/iframe?v=9kyzn42ey4`)
+   alongside a fresh `hls_url`.
+5. On-device checks (fullscreen feel, Golf framing, Fox in-app
+   playback on a stale published token, live preview) complete when
+   Sean installs vc4 — same sandbox emulator limitation as vc1–vc3.
+   The recovery ladder bounds the risk: worst case is the in-app
+   error panel, never a browser bounce.
+
 ## Signing
 Fresh release keystore generated for this app only, stored at
 `build-logs/ci-keystore/fernie-cam-release.jks` (chmod 600, gitignored) with its
