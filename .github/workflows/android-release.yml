@@ -40,16 +40,16 @@ jobs:
 
       - name: Stage APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "fernie-cam-vc4.apk"
-          ls -la fernie-cam-vc4.apk
+          cp app/build/outputs/apk/release/app-release.apk "fernie-cam-vc5.apk"
+          ls -la fernie-cam-vc5.apk
 
       - name: Publish prerelease with APK asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="apk-vc4-${{ github.run_id }}"
+          TAG="apk-vc5-${{ github.run_id }}"
           gh release create "$TAG" --prerelease \
-            --title "Fernie Cam vc4 (${{ github.run_id }})" \
-            --notes "Signed release APK, vc4: the live player is now true fullscreen (system bars hidden, tap the video to show/hide the title bar); the Fernie Golf Club feed fits the whole frame instead of cropping; the Fernie Fox feed heals itself — the app fetches a fresh Angelcam playlist when the published one has expired instead of bouncing to the browser, and a failed stream now shows an in-app Retry / Open stream page panel; and the picker's preview at the top streams the active camera live, not just a still. Widget and live wallpaper unchanged. Sideload on the Pixel: download fernie-cam-vc4.apk, open it, allow install when prompted." \
-            fernie-cam-vc4.apk
+            --title "Fernie Cam vc5 (${{ github.run_id }})" \
+            --notes "Signed release APK, vc5 (versionName 1.4): back navigation now follows the standing rule — back from the player still returns to the picker, and back at the picker asks 'Leave Fernie Cam?' (Stay / Leave) instead of exiting silently. Everything else is unchanged from vc4: true fullscreen live player, Golf Club feed fits the whole frame, self-healing Fernie Fox Angelcam link with the in-app Retry / Open stream page panel, and the picker's preview streams the active camera live. Widget and live wallpaper unchanged. Sideload on the Pixel: download fernie-cam-vc5.apk, open it, allow install when prompted." \
+            fernie-cam-vc5.apk
           echo "Published $TAG"

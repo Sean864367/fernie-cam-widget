@@ -11,8 +11,8 @@ android {
         applicationId = "ca.seansarrasin.ferniecam"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
     }
 
     signingConfigs {
@@ -46,6 +46,8 @@ android {
 }
 
 dependencies {
+    // vc5 back-navigation rule: OnBackPressedDispatcher via ComponentActivity.
+    implementation("androidx.activity:activity:1.9.3")
     // vc3 in-app live player: Media3 ExoPlayer with HLS support + PlayerView.
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")

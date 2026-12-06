@@ -1,6 +1,6 @@
 package ca.seansarrasin.ferniecam
 
-import android.app.Activity
+import android.app.AlertDialog
 import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
@@ -15,6 +15,8 @@ import android.widget.ImageView
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -36,8 +38,13 @@ import java.util.concurrent.Executors
  * the fresh Angelcam resolve); the snapshot still shows while the
  * stream connects and whenever live playback is unavailable. Local
  * streams keep the snapshot-only preview.
+ *
+ * Back navigation (Sean's standing rule, Dec 6, 2026): this picker is
+ * the app's root screen, so back asks "Leave Fernie Cam?" before
+ * exiting. Back from the player or the add-stream screen returns here
+ * as usual.
  */
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
 
     private val executor = Executors.newCachedThreadPool()
     private lateinit var previewContainer: View
@@ -74,6 +81,15 @@ class MainActivity : Activity() {
         previewContainer.setOnClickListener {
             activeStream()?.let { playOrOpen(it) }
         }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Leave Fernie Cam?")
+                    .setNegativeButton("Stay", null)
+                    .setPositiveButton("Leave") { _, _ -> finish() }
+                    .show()
+            }
+        })
     }
 
     override fun onResume() {
