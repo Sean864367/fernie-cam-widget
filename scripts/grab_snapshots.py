@@ -37,6 +37,15 @@ Outputs in the output dir, per stream <id>: <id>.jpg, <id>.json
 ({"captured_at_utc": ...}), plus index.json listing all streams that have
 a frame, and snapshot.jpg/snapshot.json as an alias of the first stream.
 
+vc3: <id>.json also carries the stream's current live-playback URL for the
+app's in-app player — "hls_url" + "hls_fetched_at_utc" for HLS streams
+(the Angelcam URL carries a ~2 h JWT and the HDOnTap URL is signed, so the
+app re-reads this JSON when the player opens and once more on a playback
+error), or "mjpeg_url" for the direct-MJPEG camera. A failed grab still
+refreshes the live-URL fields of the previously published <id>.json when a
+fresh URL was resolved before the failure, so the player is not stuck with
+an expired URL just because frame extraction hiccuped.
+
 Usage: grab_snapshots.py [streams.json] [out_dir]
 Exit: 0 if at least one stream updated (or all were already fresh-failed
 but a previous frame exists), 1 if nothing could be published at all.
@@ -114,8 +123,10 @@ def parse_video_segments(playlist: str) -> list[tuple[datetime, str]]:
     return segments
 
 
-def grab_angelcam(stream: dict, tmp_jpg: Path) -> datetime:
+def grab_angelcam(stream: dict, tmp_jpg: Path, live: dict) -> datetime:
     playlist_url = angelcam_playlist_url(stream["iframe_url"])
+    live["hls_url"] = playlist_url
+    live["hls_fetched_at_utc"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     # Right after a stream (re)start the ~18 s window can hold only "loading"
     # slate segments for a few seconds; poll briefly for a real video segment.
     segments: list[tuple[datetime, str]] = []
@@ -140,7 +151,7 @@ def grab_angelcam(stream: dict, tmp_jpg: Path) -> datetime:
 
 # ------------------------------------------------------------------- image
 
-def grab_image(stream: dict, tmp_jpg: Path) -> datetime:
+def grab_image(stream: dict, tmp_jpg: Path, live: dict) -> datetime:
     raw = fetch_bytes(stream["source_url"])
     tmp_src = tmp_jpg.with_suffix(".src")
     tmp_src.write_bytes(raw)
@@ -158,7 +169,8 @@ def grab_image(stream: dict, tmp_jpg: Path) -> datetime:
 
 # ------------------------------------------------------------------- mjpeg
 
-def grab_mjpeg(stream: dict, tmp_jpg: Path) -> datetime:
+def grab_mjpeg(stream: dict, tmp_jpg: Path, live: dict) -> datetime:
+    live["mjpeg_url"] = stream["source_url"]
     started = datetime.now(timezone.utc)
     extract_frame_from_url(stream["source_url"], tmp_jpg, timeout=90)
     return started
@@ -241,12 +253,14 @@ HLS_RESOLVERS = {
 }
 
 
-def grab_hls(stream: dict, tmp_jpg: Path) -> datetime:
+def grab_hls(stream: dict, tmp_jpg: Path, live: dict) -> datetime:
     resolver = stream.get("resolver")
     if resolver:
         playlist_url = HLS_RESOLVERS[resolver](stream)
     else:
         playlist_url = stream["playlist_url"]
+    live["hls_url"] = playlist_url
+    live["hls_fetched_at_utc"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     started = datetime.now(timezone.utc)
     extract_frame_from_url(playlist_url, tmp_jpg, timeout=150)
     return started
@@ -315,8 +329,9 @@ def main() -> int:
     for stream in streams:
         sid = stream["id"]
         tmp_jpg = out_dir / f"{sid}.tmp.jpg"
+        live: dict = {}
         try:
-            captured = GRABBERS[stream["kind"]](stream, tmp_jpg)
+            captured = GRABBERS[stream["kind"]](stream, tmp_jpg, live)
             luma = mean_luma(tmp_jpg)
             min_luma = float(stream.get("min_luma", MIN_MEAN_LUMA))
             if luma < min_luma:
@@ -326,12 +341,25 @@ def main() -> int:
                 "captured_at_utc": captured.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "mean_luma": round(luma, 1),
             }
+            meta.update(live)
             (out_dir / f"{sid}.json").write_text(json.dumps(meta, indent=2) + "\n")
             updated += 1
             print(f"OK   {sid} captured {meta['captured_at_utc']} (mean luma {luma:.1f})")
         except Exception as exc:  # per-stream failure must not kill the run
             tmp_jpg.unlink(missing_ok=True)
             print(f"FAIL {sid}: {exc} — keeping previous frame if any")
+            # The live URL may still have been freshly resolved before the
+            # failure — refresh it in the published meta so the app's player
+            # is not stuck with an expired URL until the next success.
+            meta_file = out_dir / f"{sid}.json"
+            if live and meta_file.exists():
+                try:
+                    meta = json.loads(meta_file.read_text())
+                    meta.update(live)
+                    meta_file.write_text(json.dumps(meta, indent=2) + "\n")
+                    print(f"     {sid}: live URL refreshed in published meta")
+                except Exception:
+                    pass
 
     # Index of every configured stream that currently has a frame + metadata.
     index_streams = []

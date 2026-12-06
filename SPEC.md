@@ -84,8 +84,10 @@ app (Dec 4, 2026): no periodic-still cameras. Verified live Dec 4, 2026:
   the add screen. Direct snapshot-image URLs work fully with no server change.
 
 ## App behaviour
-- Package `ca.seansarrasin.ferniecam`, minSdk 26, target/compileSdk 35. Native Kotlin,
-  **zero third-party dependencies** (HttpURLConnection + platform APIs only).
+- Package `ca.seansarrasin.ferniecam`, minSdk 26, target/compileSdk 35. Native Kotlin.
+  vc1/vc2 used **zero third-party dependencies** (HttpURLConnection + platform
+  APIs only); vc3 adds AndroidX Media3 (ExoPlayer + HLS + PlayerView) for the
+  in-app live player — frame fetching and everything else stays platform-only.
 - **Widget** (`FernieCamWidgetProvider`):
   - Downloads the active stream's frame (server: `<id>.jpg` on the `snapshot`
     branch, cache-busted; local: its URL), decodes, centre-crops.
@@ -111,6 +113,39 @@ app (Dec 4, 2026): no periodic-still cameras. Verified live Dec 4, 2026:
   Frames come from the same per-stream disk cache as the widget. Enabled via
   the picker's "Set as wallpaper" button (system live-wallpaper preview).
   Widget behaviour is unchanged.
+- **In-app live player (vc3, Sean approved Dec 5, 2026)** — `PlayerActivity`.
+  Tapping the picker's preview or a row's ▶ LIVE opens the player for
+  **server streams**; user-added (local) streams have no server meta and
+  keep opening their web page, as before. The grabber publishes each
+  stream's current live-playback URL in its `<id>.json` on the snapshot
+  branch — `hls_url` + `hls_fetched_at_utc` for HLS streams, `mjpeg_url`
+  for the direct-MJPEG camera — refreshed every grabber run (and refreshed
+  in place even when a grab fails after the URL was resolved, so an
+  expired token never lingers just because frame extraction hiccuped).
+  The player re-reads that JSON when it opens; on a playback error it
+  re-reads it **once** and retries, then falls back to opening the
+  stream's web page (pre-vc3 behaviour). HLS plays via Media3 ExoPlayer
+  (`PlayerView`, standard tap-for-controls); the MJPEG camera plays via a
+  small built-in multipart-JPEG reader (`MjpegStreamer` — ExoPlayer has
+  no MJPEG support). Player UX is deliberately simple: stream name +
+  close button in a top bar, tap toggles controls (HLS) or the top bar
+  (MJPEG), no orientation lock (landscape works), screen kept on while
+  playing. The cameras are silent; there is no audio handling. The golf
+  camera's plain-HTTP feed is the one cleartext exception, scoped by
+  `network_security_config.xml` to that camera's IP only.
+  - **Per-stream playback matrix (feeds verified live Dec 5, 2026):**
+    | Stream | Feed (verified) | In-app playback |
+    |---|---|---|
+    | Fernie — Fernie Fox Hotel | Angelcam HLS media playlist, H.264 + AAC | ✅ ExoPlayer (HLS) |
+    | Fernie Golf Club | multipart/x-mixed-replace MJPEG (`boundary=myboundary`), frame pulled live | ✅ built-in MJPEG reader |
+    | Pass Powderkeg | Nest HLS **master** playlist, 1080p H.264 variant (`avc1.77.41`) | ✅ ExoPlayer (HLS) |
+    | Lethbridge Water Tower | HDOnTap/Wowza HLS master playlist, H.264 2688×1520 variant | ✅ ExoPlayer (HLS) |
+    | Whoop-Up Drive | HDRelay HLS master playlist, H.264 704×480 @ 10 fps | ✅ ExoPlayer (HLS) |
+  All five streams play in-app; the page fallback remains for any stream
+  whose live URL is missing or fails twice. (This corrects the vc3
+  brief's expectation that the Nest and city cams would stay tap-out:
+  both expose standard HLS after all — the Nest share resolves to a
+  public HLS master playlist, and HDOnTap/HDRelay are ordinary HLS.)
 
 ## Failure / edge-case matrix
 | # | Case | Expected behaviour |
@@ -121,10 +156,14 @@ app (Dec 4, 2026): no periodic-still cameras. Verified live Dec 4, 2026:
 | 4 | First install, no cache, no network | Widget shows placeholder text "Fernie Cam — waiting for first frame…" |
 | 5 | Angelcam serves the black "loading" slate as the whole stream (camera offline) | Server script rejects near-black frames (mean luma check) and keeps the previous snapshot instead of publishing black |
 | 6 | Timestamp JSON missing/malformed | Widget falls back to the JPEG's download time for the label |
-| 7 | User taps widget | Live page opens in the browser (no WebView, no in-app player to maintain) |
+| 7 | User taps widget | Picker opens; preview / ▶ LIVE opens the in-app player (server streams) or the stream's page (local streams) |
 | 8 | Widget resized | Image centre-crops; label stays readable (min size 110×110 dp declared) |
 | 9 | Wallpaper set, no frame cached yet | Dark screen with the stream name + "Waiting for first frame…"; the frame replaces it on the first successful fetch |
 | 10 | Stream switched while wallpaper is live | The wallpaper follows: the old stream's frame is dropped as soon as the new active stream resolves (a stream change forces a fetch regardless of the 30 min interval) |
+| 11 | Player opens, meta JSON has no live URL (grabber has not published one yet) | Player falls back to opening the stream's web page, with a toast saying live playback is unavailable |
+| 12 | HLS playback errors (e.g. Angelcam JWT expired since the last grabber run) | Player re-reads the meta JSON once and retries with the URL it now carries; a second failure falls back to the stream's page |
+| 13 | MJPEG stream stalls/ends mid-play | Same retry-once-then-page policy as HLS |
+| 14 | Player open, app backgrounded | Playback stops (player released / MJPEG reader stopped); returning to the player resumes from the live edge — no background playback |
 
 ## Verification (Coding Verification Protocol) — results, Dec 4, 2026
 1. `scripts/grab_snapshots.py` — run locally (exit 0; frame 15 s old; mean luma

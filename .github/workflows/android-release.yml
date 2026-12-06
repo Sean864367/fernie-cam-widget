@@ -40,16 +40,16 @@ jobs:
 
       - name: Stage APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "fernie-cam-vc2.apk"
-          ls -la fernie-cam-vc2.apk
+          cp app/build/outputs/apk/release/app-release.apk "fernie-cam-vc3.apk"
+          ls -la fernie-cam-vc3.apk
 
       - name: Publish prerelease with APK asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="apk-vc2-${{ github.run_id }}"
+          TAG="apk-vc3-${{ github.run_id }}"
           gh release create "$TAG" --prerelease \
-            --title "Fernie Cam vc2 (${{ github.run_id }})" \
-            --notes "Signed release APK, vc2: adds the live wallpaper — the active stream as your phone background, refreshed about every 30 min. Sideload on the Pixel: download fernie-cam-vc2.apk, open it, allow install when prompted. Widget: long-press the home screen → Widgets → Fernie Cam. Wallpaper: open the app → Set as wallpaper → Set wallpaper." \
-            fernie-cam-vc2.apk
+            --title "Fernie Cam vc3 (${{ github.run_id }})" \
+            --notes "Signed release APK, vc3: adds the in-app live player — tap the preview or ▶ LIVE in the picker and the stream plays live inside the app (all five streams; Fernie Golf Club plays its MJPEG feed, the rest play HLS). If a live feed cannot play, the app falls back to opening the stream page, as before. Widget and live wallpaper unchanged. Sideload on the Pixel: download fernie-cam-vc3.apk, open it, allow install when prompted." \
+            fernie-cam-vc3.apk
           echo "Published $TAG"

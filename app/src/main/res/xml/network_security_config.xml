@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Fernie Golf Club camera serves its MJPEG stream over plain HTTP
+     from a bare IP address; cleartext is permitted for that host only.
+     Everything else in the app stays HTTPS-only. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">184.68.127.82</domain>
+    </domain-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

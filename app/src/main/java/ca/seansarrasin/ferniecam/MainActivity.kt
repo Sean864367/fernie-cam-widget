@@ -21,8 +21,10 @@ import java.util.concurrent.Executors
 /**
  * Stream picker — what opens when the widget is tapped.
  * Tap a row: that stream becomes the widget's stream.
- * ▶ LIVE opens the stream's page; ✕ removes a user-added stream;
- * the preview at the top shows the active stream (tap it for the live page).
+ * ▶ LIVE (and tapping the preview) opens the in-app live player for
+ * server streams — they publish a playable URL in their meta JSON;
+ * user-added streams have no meta JSON and open their page instead.
+ * ✕ removes a user-added stream.
  */
 class MainActivity : Activity() {
 
@@ -47,7 +49,7 @@ class MainActivity : Activity() {
             openWallpaperPicker()
         }
         preview.setOnClickListener {
-            activeStream()?.let { openLive(it) }
+            activeStream()?.let { playOrOpen(it) }
         }
     }
 
@@ -148,6 +150,24 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Server streams carry a meta JSON with a live-playback URL (vc3):
+     * open the in-app player, which falls back to the stream's page on
+     * its own if playback fails. Local streams open their page directly.
+     */
+    private fun playOrOpen(stream: CamStream) {
+        val metaUrl = stream.metaUrl
+        if (metaUrl != null) {
+            val intent = Intent(this, PlayerActivity::class.java)
+                .putExtra(PlayerActivity.EXTRA_NAME, stream.name)
+                .putExtra(PlayerActivity.EXTRA_PAGE_URL, stream.pageUrl)
+                .putExtra(PlayerActivity.EXTRA_META_URL, metaUrl)
+            startActivity(intent)
+        } else {
+            openLive(stream)
+        }
+    }
+
     private fun openLive(stream: CamStream) {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(stream.pageUrl)))
@@ -177,7 +197,7 @@ class MainActivity : Activity() {
                 stream.removable -> "Added by you"
                 else -> "Live stream"
             }
-            live.setOnClickListener { openLive(stream) }
+            live.setOnClickListener { playOrOpen(stream) }
             remove.visibility = if (stream.removable) View.VISIBLE else View.GONE
             remove.setOnClickListener { removeStream(stream) }
             view.setOnClickListener { selectStream(stream) }

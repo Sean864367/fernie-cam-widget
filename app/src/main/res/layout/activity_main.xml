@@ -29,7 +29,7 @@
         android:paddingBottom="6dp"
         android:textColor="#9FB8C4"
         android:textSize="12sp"
-        android:text="Tap a stream to show it on the widget. ▶ LIVE opens its page." />
+        android:text="Tap a stream to show it on the widget. ▶ LIVE plays it live in the app." />
 
     <ListView
         android:id="@+id/stream_list"
