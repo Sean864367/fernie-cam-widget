@@ -155,7 +155,15 @@ def grab_angelcam(stream: dict, tmp_jpg: Path, live: dict) -> datetime:
 # ------------------------------------------------------------------- image
 
 def grab_image(stream: dict, tmp_jpg: Path, live: dict) -> datetime:
-    raw = fetch_bytes(stream["source_url"])
+    # Some providers (Alberta 511) 403 non-browser clients / hotlinkers:
+    # present a browser UA and the stream's own page as Referer.
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
+        "Referer": stream.get("page_url", stream["source_url"]),
+    }
+    req = urllib.request.Request(stream["source_url"], headers=headers)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        raw = resp.read()
     tmp_src = tmp_jpg.with_suffix(".src")
     tmp_src.write_bytes(raw)
     try:
