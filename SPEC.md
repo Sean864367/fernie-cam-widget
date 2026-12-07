@@ -65,6 +65,35 @@ app (Dec 4, 2026): no periodic-still cameras. Verified live Dec 4, 2026:
   and JSON fetches retry up to 4 times and accept a complete JSON document
   recovered from an IncompleteRead partial body (HDRelay's chunked
   responses lose their terminator through some proxies).
+- **vc6 additions (Dec 7, 2026, Sean's request — Hwy 3 corridor cams):**
+  the original five are genuine live video; the corridor expansion admits
+  *refreshing-still* feeds (grabber kind `image`) where the image
+  demonstrably republishes — each verified live Dec 7, 2026 (content hash
+  changed between fetches minutes apart and/or the server `Last-Modified`
+  was seconds old), then proven end-to-end through the snapshot pipeline:
+  - `turtle-mountain-south-peak` / `turtle-mountain-bellevue` — Alberta
+    Geological Survey monitoring cams over the Frank Slide
+    (`static.ags.aer.ca/files/turtleMountain/…`).
+  - `fernie-alpine-griz` (fecam6), `fernie-alpine-cedar-bowl` (fecam1),
+    `fernie-alpine-lizard-bowl` (fecam8), `fernie-alpine-white-pass`
+    (fecam11) — Fernie Alpine Resort (RCR) cams via `secure.skircr.com`,
+    labels taken from skifernie.com's mountain-cam page.
+  - **Verified live but NOT addable with this pipeline** (checked Dec 7,
+    2026; revisit if the grabber's hosting ever changes): Alberta 511
+    Hwy 3 cams (Cowley `Cctv/213`, Lundbreck `Cctv/53`, Crowsnest border
+    `Cctv/208/209/210`) — live from a residential connection (hash +
+    Last-Modified fresh) but **403 from the GitHub Actions runners**
+    (datacenter-IP block; browser UA + Referer made no difference), and
+    DriveBC cams (Morrissey Junction `cameras/60.jpg`, Cranbrook
+    `cameras/213.jpg`) — `images.drivebc.ca` does not resolve from the
+    runners. NAV CANADA MetCam TM19 (Coleman / Crowsnest Pass Airport,
+    W + SE views) is live on the MetCam site but its old `dawc_images`
+    URLs now return the site's JS-app shell — no stable feed URL. The
+    St. Eugene (Cranbrook) cam is a CamStreamer/YouTube embed only — no
+    direct feed. The HDOnTap snapshot Sean linked for the Lethbridge
+    Water Tower is stream 529396 — already in the app.
+  - `grab_image` now sends a browser UA + the stream's page as Referer
+    (helps strict image hosts; it did not lift the 511 datacenter block).
 
 ## Multi-stream behaviour (Sean's requirement, added Dec 4, 2026)
 - One widget, **one active stream**. Tapping the widget opens the app's **picker**.
@@ -337,6 +366,52 @@ touched.
 4. On-device confirmation of the back gesture + exit prompt completes
    when Sean installs vc5 — same sandbox emulator limitation as
    vc1–vc4.
+
+## Verification — vc6 (Hwy 3 corridor cams), Dec 7, 2026
+Sean asked for the other good live cams between Lethbridge and Cranbrook
+to be added "if those cameras are in fact live cameras". No app-code
+change: the picker list is data-driven from the snapshot branch's
+`index.json`; vc6 is `streams.json` additions + the grabber tweak above +
+the version bump. Back navigation and all vc5 behaviour are untouched.
+1. **Per-cam liveness, from the sandbox** (two fetches ~3 min apart +
+   response headers): Alberta 511 ×5 — hashes changed, `Last-Modified`
+   seconds old → LIVE; AGS Turtle Mountain ×2 — hashes changed,
+   `Last-Modified` ~20 s old → LIVE; NAV CANADA TM19 — listed image
+   URLs return the MetCam JS-app shell (HTML, not JPEG) → live camera,
+   **no usable feed**; St. Eugene — YouTube embed only → **no feed**;
+   Lethbridge Water Tower link → stream 529396, **already in the app**.
+   FAR (skircr) and DriveBC image hosts close connections from the
+   sandbox egress, so their decisive test was the production pipeline
+   itself (step 2/3).
+2. **Local grabber test** (production script, exact code path):
+   `python3 scripts/grab_snapshots.py test-streams.json out-local` on
+   the 7 sandbox-reachable new streams → **7/7 OK, exit 0** (mean luma
+   114.6–128.1).
+3. **CI snapshot runs**: run 47920969727 — Turtle Mountain ×2 and Fernie
+   Alpine ×4 grabbed OK from the runners (skircr reachable there);
+   Alberta 511 ×5 → HTTP 403; DriveBC ×2 → DNS failure. Run 47922079245
+   re-tested 511 after the browser-UA + Referer change → still 403
+   (datacenter-IP block), so the 7 blocked streams were removed from
+   `streams.json`. Final run **47923056960: 11/11 streams updated,
+   11 publishable, zero failures**; the published `index.json` was
+   re-read from the exact raw.githubusercontent URL the app uses and
+   lists all 11 streams with fresh capture timestamps.
+4. **CI release run 47924026280 green** (`testDebugUnitTest
+   assembleRelease`, BUILD SUCCESSFUL): the 35/35 Kotlin unit tests of
+   the unchanged vc5 suite pass (no Kotlin code changed in vc6; the
+   Gradle test task fails the build on any failure).
+5. **Published APK inspected locally**: `aapt dump badging` →
+   `ca.seansarrasin.ferniecam` **versionCode='6' versionName='1.5'**;
+   `apksigner verify` → **signature valid**, signer certificate SHA-256
+   `d9e31a194760a8b445bc3dd3abdf7c224d77f8a02756a9ad59f408a3fda3f36f`
+   — identical to vc5 (same dedicated keystore). APK 4,392,308 bytes.
+   Published prerelease: tag `apk-vc6-47924026280`, asset
+   `fernie-cam-vc6.apk` —
+   https://github.com/Sean864367/fernie-cam-widget/releases/download/apk-vc6-47924026280/fernie-cam-vc6.apk
+   — the asset was re-downloaded from that public URL and its MD5
+   matches the CI artifact byte-for-byte.
+6. On-device confirmation (new cams in the picker) completes when Sean
+   installs vc6 — same sandbox emulator limitation as vc1–vc5.
 
 ## Signing
 Fresh release keystore generated for this app only, stored at
