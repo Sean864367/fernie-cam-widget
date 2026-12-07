@@ -40,16 +40,16 @@ jobs:
 
       - name: Stage APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "fernie-cam-vc5.apk"
-          ls -la fernie-cam-vc5.apk
+          cp app/build/outputs/apk/release/app-release.apk "fernie-cam-vc6.apk"
+          ls -la fernie-cam-vc6.apk
 
       - name: Publish prerelease with APK asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="apk-vc5-${{ github.run_id }}"
+          TAG="apk-vc6-${{ github.run_id }}"
           gh release create "$TAG" --prerelease \
-            --title "Fernie Cam vc5 (${{ github.run_id }})" \
-            --notes "Signed release APK, vc5 (versionName 1.4): back navigation now follows the standing rule — back from the player still returns to the picker, and back at the picker asks 'Leave Fernie Cam?' (Stay / Leave) instead of exiting silently. Everything else is unchanged from vc4: true fullscreen live player, Golf Club feed fits the whole frame, self-healing Fernie Fox Angelcam link with the in-app Retry / Open stream page panel, and the picker's preview streams the active camera live. Widget and live wallpaper unchanged. Sideload on the Pixel: download fernie-cam-vc5.apk, open it, allow install when prompted." \
-            fernie-cam-vc5.apk
+            --title "Fernie Cam vc6 (${{ github.run_id }})" \
+            --notes "Signed release APK, vc6 (versionName 1.5): 13 new Hwy 3 corridor cameras join the picker, in drive order Lethbridge → Cranbrook — Hwy 3 at Cowley and Lundbreck (Alberta 511), Turtle Mountain South Peak and Bellevue (Alberta Geological Survey), the three Crowsnest Pass BC Border cams (Alberta 511), Morrissey Junction (DriveBC), Fernie Alpine Resort's Griz Cam, Cedar Bowl, Lizard Bowl and White Pass, and Cranbrook Hwy 3/95 (DriveBC). All are live feeds verified Dec 7, 2026 through the snapshot pipeline. App behaviour is otherwise unchanged from vc5: fullscreen live player for the original video streams, back-navigation exit confirmation at the picker, widget and live wallpaper unchanged. The new still-image cameras show the latest grabbed frame (refreshed server-side every ~15 min). Sideload on the Pixel: download fernie-cam-vc6.apk, open it, allow install when prompted." \
+            fernie-cam-vc6.apk
           echo "Published $TAG"
