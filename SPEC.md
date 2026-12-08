@@ -429,6 +429,34 @@ the version bump. Back navigation and all vc5 behaviour are untouched.
 6. On-device confirmation (new cams in the picker) completes when Sean
    installs vc6 — same sandbox emulator limitation as vc1–vc5.
 
+## Verification — vc7 (honest still labelling), Dec 7, 2026
+Sean's ruling after the vc6 correction: the six still-photo cams stay,
+labelled clearly as stills, not live video. vc7 is the app-code +
+grabber change described in the vc7 note above; the back-navigation
+rule and all other behaviour are untouched.
+1. **Published index carries the type flag**: snapshot run 47957902246
+   (the updated grabber) republished `index.json`; re-read from the
+   exact raw.githubusercontent URL the app uses, all 11 streams now
+   carry `kind` — the five true streams `angelcam`/`mjpeg`/`hls`, the
+   six stills `image`. Per-stream `<id>.json` carries `kind` too.
+2. **CI release run 47957913176 green** (`gradle testDebugUnitTest
+   assembleRelease`, BUILD SUCCESSFUL in 41 s): 37/37 Kotlin unit tests
+   pass (35 vc5/vc6 suite + 2 new vc7 tests: index `kind` parsing →
+   `isStillPhoto`, and missing-kind defaults to live; the Gradle test
+   task fails the build on any failure).
+3. **Published APK inspected locally**: `aapt dump badging` →
+   `ca.seansarrasin.ferniecam` **versionCode='7' versionName='1.6'**;
+   `apksigner verify` → **signature valid**, signer certificate SHA-256
+   `d9e31a194760a8b445bc3dd3abdf7c224d77f8a02756a9ad59f408a3fda3f36f`
+   — identical to vc5/vc6 (same dedicated keystore). APK 4,392,968
+   bytes, matching the release asset size.
+   Published prerelease: tag `apk-vc7-47957913176`, asset
+   `fernie-cam-vc7.apk` —
+   https://github.com/Sean864367/fernie-cam-widget/releases/download/apk-vc7-47957913176/fernie-cam-vc7.apk
+4. On-device confirmation (badges/captions in the picker) completes
+   when Sean installs vc7 — same sandbox emulator limitation as
+   vc1–vc6.
+
 ## Signing
 Fresh release keystore generated for this app only, stored at
 `build-logs/ci-keystore/fernie-cam-release.jks` (chmod 600, gitignored) with its
