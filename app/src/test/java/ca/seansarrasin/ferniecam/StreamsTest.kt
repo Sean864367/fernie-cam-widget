@@ -168,4 +168,196 @@ class StreamsTest {
         assertEquals("3 h ago", SnapshotFetcher.ageText(now.minusSeconds(3 * 3600), now))
         assertEquals("2 d ago", SnapshotFetcher.ageText(now.minusSeconds(2 * 24 * 3600), now))
     }
+
+    // ------------------------------------------------------------ vc8
+
+    /** The index exactly as published on the snapshot branch on
+     *  Dec 8, 2026 (fetched live; names carry \u2014 escapes verbatim). */
+    private val realIndexJson = """
+{
+  "streams": [
+    {
+      "id": "fernie-fox",
+      "name": "Fernie \u2014 Fernie Fox Hotel",
+      "page_url": "https://ferniefoxhotel.com/live-fernie-weather/",
+      "kind": "angelcam",
+      "captured_at_utc": "2026-12-08T00:54:07Z"
+    },
+    {
+      "id": "fernie-golf",
+      "name": "Fernie Golf Club",
+      "page_url": "http://184.68.127.82:89/mjpg/video.mjpg",
+      "kind": "mjpeg",
+      "captured_at_utc": "2026-12-08T00:54:46Z"
+    },
+    {
+      "id": "pass-powderkeg",
+      "name": "Pass Powderkeg",
+      "page_url": "https://www.passpowderkeg.com/home/snowcam/",
+      "kind": "hls",
+      "captured_at_utc": "2026-12-07T21:30:17Z"
+    },
+    {
+      "id": "lethbridge-water-tower",
+      "name": "Lethbridge Water Tower",
+      "page_url": "https://hdontap.com/stream/529396/lethbridge-alberta-watertower-live-webcam/",
+      "kind": "hls",
+      "captured_at_utc": "2026-12-08T00:55:10Z"
+    },
+    {
+      "id": "whoop-up-drive",
+      "name": "Whoop-Up Drive",
+      "page_url": "https://westlethbridgeweather.com/camera/",
+      "kind": "hls",
+      "captured_at_utc": "2026-12-08T00:55:15Z"
+    },
+    {
+      "id": "turtle-mountain-south-peak",
+      "name": "Turtle Mountain \u2014 South Peak",
+      "page_url": "https://static.ags.aer.ca/files/turtleMountain/SouthPeak.jpg",
+      "kind": "image",
+      "captured_at_utc": "2026-12-08T00:55:16Z"
+    },
+    {
+      "id": "turtle-mountain-bellevue",
+      "name": "Turtle Mountain \u2014 Bellevue",
+      "page_url": "https://static.ags.aer.ca/files/turtleMountain/Bellevue.jpg",
+      "kind": "image",
+      "captured_at_utc": "2026-12-08T00:55:16Z"
+    },
+    {
+      "id": "fernie-alpine-griz",
+      "name": "Fernie Alpine \u2014 Griz Cam",
+      "page_url": "https://skifernie.com/conditions/mountain-cam/",
+      "kind": "image",
+      "captured_at_utc": "2026-12-08T00:55:17Z"
+    },
+    {
+      "id": "fernie-alpine-cedar-bowl",
+      "name": "Fernie Alpine \u2014 Cedar Bowl",
+      "page_url": "https://skifernie.com/conditions/mountain-cam/",
+      "kind": "image",
+      "captured_at_utc": "2026-12-08T00:55:18Z"
+    },
+    {
+      "id": "fernie-alpine-lizard-bowl",
+      "name": "Fernie Alpine \u2014 Lizard Bowl",
+      "page_url": "https://skifernie.com/conditions/mountain-cam/",
+      "kind": "image",
+      "captured_at_utc": "2026-12-08T00:55:19Z"
+    },
+    {
+      "id": "fernie-alpine-white-pass",
+      "name": "Fernie Alpine \u2014 White Pass",
+      "page_url": "https://skifernie.com/conditions/mountain-cam/",
+      "kind": "image",
+      "captured_at_utc": "2026-12-08T00:55:20Z"
+    }
+  ]
+}
+    """.trimIndent()
+
+    @Test
+    fun parseIndex_realPublishedIndex_parsesAllEleven() {
+        // Regression test for the vc7 empty-picker bug: the real index
+        // the app downloads must parse to all 11 cams, with exactly the
+        // six "image" cameras flagged as still photos.
+        val streams = Streams.parseIndex(realIndexJson)
+        assertEquals(11, streams.size)
+        assertEquals(
+            listOf(
+                "fernie-fox", "fernie-golf", "pass-powderkeg",
+                "lethbridge-water-tower", "whoop-up-drive",
+                "turtle-mountain-south-peak", "turtle-mountain-bellevue",
+                "fernie-alpine-griz", "fernie-alpine-cedar-bowl",
+                "fernie-alpine-lizard-bowl", "fernie-alpine-white-pass",
+            ),
+            streams.map { it.id },
+        )
+        assertEquals("Fernie — Fernie Fox Hotel", streams[0].name)
+        assertEquals(6, streams.count { it.isStillPhoto })
+        assertEquals(
+            setOf(
+                "turtle-mountain-south-peak", "turtle-mountain-bellevue",
+                "fernie-alpine-griz", "fernie-alpine-cedar-bowl",
+                "fernie-alpine-lizard-bowl", "fernie-alpine-white-pass",
+            ),
+            streams.filter { it.isStillPhoto }.map { it.id }.toSet(),
+        )
+        assertEquals(5, streams.count { !it.isStillPhoto })
+    }
+
+    @Test
+    fun parseIndex_fieldOrderDoesNotMatter() {
+        // The vc7 regex demanded id, name, page_url, kind in that exact
+        // order. A real JSON parser must not care.
+        val json = """
+            {"streams": [
+              {"kind": "image", "captured_at_utc": "2026-12-08T00:55:16Z",
+               "page_url": "https://example.com/a.jpg", "name": "A Cam", "id": "a-cam"},
+              {"page_url": "https://example.com/b", "id": "b-cam",
+               "kind": "hls", "name": "B Cam", "extra_field": 42}
+            ]}
+        """.trimIndent()
+        val streams = Streams.parseIndex(json)
+        assertEquals(2, streams.size)
+        assertEquals("a-cam", streams[0].id)
+        assertEquals(true, streams[0].isStillPhoto)
+        assertEquals("b-cam", streams[1].id)
+        assertEquals(false, streams[1].isStillPhoto)
+    }
+
+    @Test
+    fun parseIndex_oneBrokenEntry_doesNotEmptyList() {
+        val json = """
+            {"streams": [
+              {"id": "good-1", "name": "Good One", "page_url": "https://example.com/1"},
+              {"id": "broken-no-url", "name": "Missing page_url"},
+              {"name": "Missing id", "page_url": "https://example.com/2"},
+              "not even an object",
+              {"id": "good-2", "name": "Good Two", "page_url": "https://example.com/3", "kind": "image"}
+            ]}
+        """.trimIndent()
+        val streams = Streams.parseIndex(json)
+        assertEquals(listOf("good-1", "good-2"), streams.map { it.id })
+        assertEquals(true, streams[1].isStillPhoto)
+    }
+
+    @Test
+    fun resolveServerList_freshWins() {
+        val result = Streams.resolveServerList(indexJson, realIndexJson)
+        assertEquals(Streams.ServerListSource.FRESH, result.source)
+        assertEquals(false, result.freshFailed)
+        assertEquals(2, result.streams.size)
+    }
+
+    @Test
+    fun resolveServerList_freshGarbage_fallsBackToCacheAndFlagsFailure() {
+        val result = Streams.resolveServerList("not json", indexJson)
+        assertEquals(Streams.ServerListSource.CACHE, result.source)
+        assertEquals(true, result.freshFailed)
+        assertEquals(2, result.streams.size)
+    }
+
+    @Test
+    fun resolveServerList_freshMissing_fallsBackToCache() {
+        val result = Streams.resolveServerList(null, indexJson)
+        assertEquals(Streams.ServerListSource.CACHE, result.source)
+        assertEquals(true, result.freshFailed)
+    }
+
+    @Test
+    fun resolveServerList_freshEmptyStreams_countsAsFailure() {
+        val result = Streams.resolveServerList("""{"streams": []}""", indexJson)
+        assertEquals(Streams.ServerListSource.CACHE, result.source)
+        assertEquals(true, result.freshFailed)
+    }
+
+    @Test
+    fun resolveServerList_nothingUsable_defaultsAndFlagsFailure() {
+        val result = Streams.resolveServerList(null, "garbage")
+        assertEquals(Streams.ServerListSource.DEFAULT, result.source)
+        assertEquals(true, result.freshFailed)
+        assertEquals(Streams.DEFAULT_SERVER_STREAMS, result.streams)
+    }
 }

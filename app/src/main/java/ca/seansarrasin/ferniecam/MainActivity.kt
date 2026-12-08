@@ -47,6 +47,11 @@ import java.util.concurrent.Executors
  * one opens its source page instead of the live player — there is no
  * live video to play. True streams keep the "▶ LIVE" badge.
  *
+ * vc8: the picker no longer waits on the network to show anything —
+ * the saved list renders first, the fresh index and thumbnails follow,
+ * and a failed refresh shows an error bar with Retry instead of the
+ * silent empty screen vc7 could produce on a stalled connection.
+ *
  * Back navigation (Sean's standing rule, Dec 6, 2026): this picker is
  * the app's root screen, so back asks "Leave Fernie Cam?" before
  * exiting. Back from the player or the add-stream screen returns here
@@ -61,9 +66,18 @@ class MainActivity : ComponentActivity() {
     private lateinit var previewMjpeg: ImageView
     private lateinit var previewLabel: TextView
     private lateinit var listView: ListView
+    private lateinit var errorBar: View
+    private lateinit var errorText: TextView
     private var streams: List<CamStream> = emptyList()
     private var activeId: String? = null
+    private var adapter: StreamAdapter? = null
     private val thumbs = mutableMapOf<String, Bitmap>()
+
+    /** Latest snapshot of the active stream (drives the preview caption). */
+    private var activeSnap: SnapshotFetcher.Snapshot? = null
+
+    /** Bumped on every reload; stale async work checks it. */
+    private var reloadGeneration = 0
 
     private var previewExo: ExoPlayer? = null
     private var previewStreamer: MjpegStreamer? = null
@@ -80,6 +94,9 @@ class MainActivity : ComponentActivity() {
         previewMjpeg = findViewById(R.id.preview_mjpeg)
         previewLabel = findViewById(R.id.preview_label)
         listView = findViewById(R.id.stream_list)
+        errorBar = findViewById(R.id.error_bar)
+        errorText = findViewById(R.id.error_text)
+        findViewById<Button>(R.id.retry_button).setOnClickListener { reload() }
         findViewById<Button>(R.id.add_button).setOnClickListener {
             startActivity(Intent(this, AddStreamActivity::class.java))
         }
@@ -113,58 +130,107 @@ class MainActivity : ComponentActivity() {
     private fun activeStream(): CamStream? =
         Streams.resolveActive(streams, activeId)
 
+    /**
+     * vc8: two-phase load. The vc7 picker rendered NOTHING until the
+     * index plus a snapshot for every one of the 11 streams had been
+     * downloaded — on a slow or stalled connection that left a
+     * completely empty screen (no list, no caption, no error) for
+     * minutes, which is exactly what Sean hit minutes after installing
+     * vc7. Now the saved list renders first, the fresh index replaces
+     * it when it lands, thumbnails stream in row by row, and a failed
+     * refresh shows a plain error with a Retry button.
+     */
     private fun reload() {
+        val generation = ++reloadGeneration
         val nowMillis = System.currentTimeMillis()
         executor.execute {
-            val loaded = StreamPrefs.loadStreams(this, nowMillis)
-            val active = Streams.resolveActive(loaded, StreamPrefs.activeId(this))
-            val activeSnap = active?.let {
-                SnapshotFetcher.fetch(it, nowMillis)
-                    ?: SnapshotFetcher.loadCache(filesDir, it.id)
-            }
-            if (active != null && activeSnap != null) {
-                SnapshotFetcher.saveCache(filesDir, active.id, activeSnap)
-            }
-            // Preload thumbnails for every row.
-            for (stream in loaded) {
-                val snap = if (stream.id == active?.id) activeSnap
-                    else SnapshotFetcher.fetch(stream, nowMillis)
-                        ?: SnapshotFetcher.loadCache(filesDir, stream.id)
-                if (snap != null) {
-                    SnapshotFetcher.saveCache(filesDir, stream.id, snap)
-                    FernieCamWidgetProvider.decodeDownscaled(snap.imageBytes)
-                        ?.let { thumbs[stream.id] = it }
-                }
-            }
+            // Phase 1: whatever is already on the phone, no network.
+            val initial = StreamPrefs.loadCachedOrDefaults(this)
             runOnUiThread {
-                streams = loaded
-                activeId = active?.id
-                if (active != null && StreamPrefs.activeId(this) != active.id) {
-                    StreamPrefs.setActiveId(this, active.id)
+                if (generation != reloadGeneration || isFinishing) return@runOnUiThread
+                renderList(initial)
+            }
+            // Phase 2: fresh index (falls back to cache/defaults inside).
+            val result = StreamPrefs.loadServerList(this, nowMillis)
+            val loaded = Streams.merge(result.streams, StreamPrefs.localStreams(this))
+            runOnUiThread {
+                if (generation != reloadGeneration || isFinishing) return@runOnUiThread
+                renderList(loaded)
+                if (result.freshFailed) {
+                    errorText.text =
+                        "Couldn't refresh the camera list — check your connection."
+                    errorBar.visibility = View.VISIBLE
+                } else {
+                    errorBar.visibility = View.GONE
                 }
-                val bmp = active?.let { thumbs[it.id] }
-                if (bmp != null) preview.setImageBitmap(bmp)
-                previewLabel.text = when {
-                    active == null -> "No streams yet — add one below."
-                    active.isStillPhoto && activeSnap?.capturedAt != null -> {
-                        val at = activeSnap.capturedAt!!
-                        "${active.name}\n${SnapshotFetcher.timeText(at)} · " +
-                            SnapshotFetcher.ageText(at, Instant.now()) +
-                            " — still photo, updates periodically (no live video)"
-                    }
-                    active.isStillPhoto ->
-                        "${active.name} — still photo, updates periodically (no live video)"
-                    activeSnap?.capturedAt != null -> {
-                        val at = activeSnap.capturedAt!!
-                        "${active.name}\n${SnapshotFetcher.timeText(at)} · " +
-                            SnapshotFetcher.ageText(at, Instant.now()) +
-                            " — tap picture for live stream"
-                    }
-                    else -> "${active.name} — tap picture for live stream"
+            }
+            // Thumbnails last, one row at a time; they never gate the list.
+            loadThumbs(loaded, nowMillis, generation)
+        }
+    }
+
+    /** Put a stream list on screen: rows, preview caption, live preview. */
+    private fun renderList(list: List<CamStream>) {
+        streams = list
+        val active = Streams.resolveActive(list, StreamPrefs.activeId(this))
+        activeId = active?.id
+        if (active != null && StreamPrefs.activeId(this) != active.id) {
+            StreamPrefs.setActiveId(this, active.id)
+        }
+        if (active?.id != activeSnapStreamId) {
+            activeSnap = null
+            activeSnapStreamId = active?.id
+        }
+        thumbs[active?.id]?.let { preview.setImageBitmap(it) }
+        updatePreviewLabel(active)
+        val newAdapter = StreamAdapter()
+        adapter = newAdapter
+        listView.adapter = newAdapter
+        FernieCamWidgetProvider.requestUpdate(this)
+        if (active != null) startPreviewPlayback(active) else stopPreviewPlayback()
+    }
+
+    private var activeSnapStreamId: String? = null
+
+    private fun updatePreviewLabel(active: CamStream?) {
+        previewLabel.text = when {
+            active == null -> "No streams yet — add one below."
+            active.isStillPhoto && activeSnap?.capturedAt != null -> {
+                val at = activeSnap.capturedAt!!
+                "${active.name}\n${SnapshotFetcher.timeText(at)} · " +
+                    SnapshotFetcher.ageText(at, Instant.now()) +
+                    " — still photo, updates periodically (no live video)"
+            }
+            active.isStillPhoto ->
+                "${active.name} — still photo, updates periodically (no live video)"
+            activeSnap?.capturedAt != null -> {
+                val at = activeSnap.capturedAt!!
+                "${active.name}\n${SnapshotFetcher.timeText(at)} · " +
+                    SnapshotFetcher.ageText(at, Instant.now()) +
+                    " — tap picture for live stream"
+            }
+            else -> "${active.name} — tap picture for live stream"
+        }
+    }
+
+    /** Fetch each stream's frame in the background; rows fill in as they land. */
+    private fun loadThumbs(list: List<CamStream>, nowMillis: Long, generation: Int) {
+        for (stream in list) {
+            val snap = SnapshotFetcher.fetch(stream, nowMillis)
+                ?: SnapshotFetcher.loadCache(filesDir, stream.id)
+                ?: continue
+            SnapshotFetcher.saveCache(filesDir, stream.id, snap)
+            val bmp = FernieCamWidgetProvider.decodeDownscaled(snap.imageBytes)
+                ?: continue
+            runOnUiThread {
+                if (generation != reloadGeneration || isFinishing) return@runOnUiThread
+                thumbs[stream.id] = bmp
+                if (stream.id == activeId) {
+                    activeSnap = snap
+                    preview.setImageBitmap(bmp)
+                    updatePreviewLabel(activeStream())
                 }
-                listView.adapter = StreamAdapter()
-                FernieCamWidgetProvider.requestUpdate(this)
-                if (active != null) startPreviewPlayback(active) else stopPreviewPlayback()
+                adapter?.notifyDataSetChanged()
             }
         }
     }

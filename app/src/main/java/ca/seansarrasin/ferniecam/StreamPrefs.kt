@@ -42,21 +42,37 @@ object StreamPrefs {
      * otherwise the cached index, otherwise the bundled defaults — always
      * merged with the user's local streams. Blocking; call off the main thread.
      */
-    fun loadStreams(context: Context, nowMillis: Long): List<CamStream> {
+    fun loadStreams(context: Context, nowMillis: Long): List<CamStream> =
+        Streams.merge(loadServerList(context, nowMillis).streams, localStreams(context))
+
+    /**
+     * Download the fresh index and resolve it against the cache,
+     * reporting where the list came from and whether the fresh fetch
+     * failed (vc8: the picker surfaces that instead of failing
+     * silently). A usable fresh index replaces the cached copy.
+     * Blocking; call off the main thread.
+     */
+    fun loadServerList(context: Context, nowMillis: Long): Streams.ServerList {
         val freshJson = SnapshotFetcher.download(Streams.indexUrl(nowMillis))
             ?.toString(Charsets.UTF_8)
-        val serverStreams: List<CamStream> = when {
-            freshJson != null && Streams.parseIndex(freshJson).isNotEmpty() -> {
-                saveIndexJson(context, freshJson)
-                Streams.parseIndex(freshJson)
-            }
-            else -> {
-                val cached = cachedIndexJson(context)
-                val parsed = cached?.let { Streams.parseIndex(it) } ?: emptyList()
-                if (parsed.isNotEmpty()) parsed else Streams.DEFAULT_SERVER_STREAMS
-            }
+        val result = Streams.resolveServerList(freshJson, cachedIndexJson(context))
+        if (result.source == Streams.ServerListSource.FRESH && freshJson != null) {
+            saveIndexJson(context, freshJson)
         }
-        return Streams.merge(serverStreams, localStreams(context))
+        return result
+    }
+
+    /**
+     * The list that can be shown instantly, with no network at all:
+     * the cached index if one was ever saved, otherwise the bundled
+     * defaults — merged with the user's local streams. The picker
+     * renders this first (vc8) so the screen is never held hostage by
+     * snapshot downloads.
+     */
+    fun loadCachedOrDefaults(context: Context): List<CamStream> {
+        val cached = cachedIndexJson(context)?.let { Streams.parseIndex(it) }
+        val server = if (!cached.isNullOrEmpty()) cached else Streams.DEFAULT_SERVER_STREAMS
+        return Streams.merge(server, localStreams(context))
     }
 
     private fun prefs(context: Context) =

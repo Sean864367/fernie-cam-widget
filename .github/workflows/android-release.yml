@@ -40,16 +40,16 @@ jobs:
 
       - name: Stage APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "fernie-cam-vc7.apk"
-          ls -la fernie-cam-vc7.apk
+          cp app/build/outputs/apk/release/app-release.apk "fernie-cam-vc8.apk"
+          ls -la fernie-cam-vc8.apk
 
       - name: Publish prerelease with APK asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="apk-vc7-${{ github.run_id }}"
+          TAG="apk-vc8-${{ github.run_id }}"
           gh release create "$TAG" --prerelease \
-            --title "Fernie Cam vc7 (${{ github.run_id }})" \
-            --notes "Signed release APK, vc7 (versionName 1.6): honest labelling for the still-photo cameras. The six cameras added in vc6 (Turtle Mountain South Peak and Bellevue, Fernie Alpine's Griz Cam, Cedar Bowl, Lizard Bowl and White Pass) are still photos that update periodically — not live video — and vc6 showed them with a LIVE badge. They now carry a 📷 STILL PHOTO badge in the picker, a 'Still photo — updates periodically' caption, and tapping one opens its source page instead of the live player. The five true video streams keep their ▶ LIVE badge and fullscreen player, unchanged. Back-navigation exit confirmation at the picker, widget and live wallpaper unchanged. Sideload on the Pixel: download fernie-cam-vc7.apk, open it, allow install when prompted." \
-            fernie-cam-vc7.apk
+            --title "Fernie Cam vc8 (${{ github.run_id }})" \
+            --notes "Signed release APK, vc8 (versionName 1.7): fixes the empty camera picker. vc7 showed nothing at all — no list, no caption, no error — whenever its first load stalled, because the picker waited for the index plus a snapshot of every camera before drawing anything, and vc7 also parsed the index with a brittle pattern that demanded one exact field order. vc8 renders the saved camera list instantly, then swaps in the fresh list and fills thumbnails in as they arrive; the index is now read by a real JSON parser that tolerates field order and skips a broken entry instead of emptying the list; and if a refresh fails you get a plain 'Couldn't refresh the camera list' message with a Retry button instead of a silent blank screen. The vc7 still-photo labelling is unchanged: the six still cameras keep their STILL PHOTO badge, the five video streams keep LIVE and the fullscreen player, and the back-navigation exit confirmation, widget and live wallpaper are unchanged. Sideload on the Pixel: download fernie-cam-vc8.apk, open it, allow install when prompted." \
+            fernie-cam-vc8.apk
           echo "Published $TAG"

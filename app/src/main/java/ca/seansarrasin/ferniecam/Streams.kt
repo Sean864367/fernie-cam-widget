@@ -1,5 +1,7 @@
 package ca.seansarrasin.ferniecam
 
+import org.json.JSONObject
+
 /**
  * Stream model + pure list logic (no Android APIs; JVM-unit-tested).
  *
@@ -84,32 +86,81 @@ object Streams {
         return out.toString()
     }
 
-    private val INDEX_ENTRY = Regex(
-        "\\{\\s*\"id\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"name\"\\s*:\\s*\"([^\"]+)\"\\s*," +
-            "\\s*\"page_url\"\\s*:\\s*\"([^\"]+)\"" +
-            "(?:\\s*,\\s*\"kind\"\\s*:\\s*\"([^\"]+)\")?"
-    )
-
-    /** Parse the server index.json into server streams. Malformed input → empty list. */
+    /**
+     * Parse the server index.json into server streams.
+     *
+     * vc8: this is a real JSON parse (org.json), per entry. The vc7-and-
+     * earlier hand-rolled regex demanded the fields in one exact order
+     * (id, name, page_url, kind) — any grabber-side field reordering or
+     * insertion would have silently produced an empty list. Here the
+     * field order does not matter, unknown fields are ignored, and one
+     * malformed entry is skipped instead of emptying the whole list.
+     * Only wholly unparseable input (or a missing/empty "streams"
+     * array) yields an empty list.
+     */
     fun parseIndex(json: String): List<CamStream> {
         return try {
-            INDEX_ENTRY.findAll(json).map { m ->
-                val id = unescapeJsonString(m.groupValues[1])
-                CamStream(
-                    id = id,
-                    name = unescapeJsonString(m.groupValues[2]),
-                    pageUrl = unescapeJsonString(m.groupValues[3]),
-                    imageUrl = "$SNAPSHOT_BASE/$id.jpg",
-                    metaUrl = "$SNAPSHOT_BASE/$id.json",
-                    removable = false,
-                    kind = m.groupValues.getOrNull(4)?.takeIf { it.isNotEmpty() }
-                        ?.let { unescapeJsonString(it) }
-                        ?: CamStream.KIND_LIVE,
-                )
-            }.toList()
+            val entries = JSONObject(json).optJSONArray("streams")
+                ?: return emptyList()
+            val out = ArrayList<CamStream>(entries.length())
+            for (i in 0 until entries.length()) {
+                val entry = entries.optJSONObject(i) ?: continue
+                try {
+                    val id = entry.optString("id").trim()
+                    val pageUrl = entry.optString("page_url").trim()
+                    if (id.isEmpty() || pageUrl.isEmpty()) continue
+                    val name = entry.optString("name").trim()
+                    val kind = entry.optString("kind").trim()
+                    out += CamStream(
+                        id = id,
+                        name = if (name.isEmpty()) id else name,
+                        pageUrl = pageUrl,
+                        imageUrl = "$SNAPSHOT_BASE/$id.jpg",
+                        metaUrl = "$SNAPSHOT_BASE/$id.json",
+                        removable = false,
+                        kind = if (kind.isEmpty()) CamStream.KIND_LIVE else kind,
+                    )
+                } catch (e: Exception) {
+                    // One bad entry must never empty the whole list.
+                    continue
+                }
+            }
+            out
         } catch (e: Exception) {
             emptyList()
         }
+    }
+
+    /** Where the server stream list came from. */
+    enum class ServerListSource { FRESH, CACHE, DEFAULT }
+
+    /**
+     * The resolved server list plus its provenance. [freshFailed] is
+     * true when the freshly downloaded index was missing, unparseable
+     * or empty — the picker shows a visible error (with retry) in that
+     * case instead of failing silently (vc8).
+     */
+    data class ServerList(
+        val streams: List<CamStream>,
+        val source: ServerListSource,
+        val freshFailed: Boolean,
+    )
+
+    /**
+     * Pick the server list: a usable fresh index wins; otherwise the
+     * cached index; otherwise the bundled defaults. Pure logic so the
+     * fallback ladder is unit-tested off-device.
+     */
+    fun resolveServerList(freshJson: String?, cachedJson: String?): ServerList {
+        val fresh = freshJson?.let { parseIndex(it) } ?: emptyList()
+        if (fresh.isNotEmpty()) {
+            return ServerList(fresh, ServerListSource.FRESH, freshFailed = false)
+        }
+        val cached = cachedJson?.let { parseIndex(it) } ?: emptyList()
+        if (cached.isNotEmpty()) {
+            return ServerList(cached, ServerListSource.CACHE, freshFailed = true)
+        }
+        return ServerList(DEFAULT_SERVER_STREAMS, ServerListSource.DEFAULT, freshFailed = true)
     }
 
     /** Server streams first (they win id collisions), then local streams. */

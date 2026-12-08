@@ -457,6 +457,47 @@ rule and all other behaviour are untouched.
    when Sean installs vc7 — same sandbox emulator limitation as
    vc1–vc6.
 
+## vc8 (1.7) — empty-picker fix, Dec 7, 2026
+Bug report from Sean minutes after installing vc7: the picker showed
+NO streams at all — black preview, hint text, the two buttons, and an
+empty list area; the preview caption was blank too. Diagnosis:
+- The live `index.json` was healthy (fetched from the exact URL the
+  app uses, same User-Agent: 11 entries, valid JSON), and the shipped
+  vc7 regex does parse it under JVM semantics — the publisher was not
+  the failure.
+- The blank caption is the tell: the caption and the list adapter are
+  only ever set at the END of vc7's single background load, after the
+  index PLUS a meta + snapshot download for every one of the 11
+  streams (23 sequential requests, each allowed 15 s connect + 15 s
+  read timeouts). Any stall on that path left the screen completely,
+  silently empty for minutes — no list, no caption, no error, no
+  retry. The fallbacks inside `loadStreams` could never rescue the
+  screen because the UI update itself was gated behind all of that
+  network work.
+- Compounding fragility: the index parser was a hand-rolled regex
+  demanding fields in one exact order (`id`, `name`, `page_url`,
+  `kind`); any future grabber-side field reordering would have
+  silently emptied the list the same way.
+vc8 changes:
+- The picker renders the on-device list (cached index, else bundled
+  defaults, plus local streams) immediately; the fresh index replaces
+  it when it lands; thumbnails/preview fill in per stream afterwards
+  and never gate the list.
+- A failed fresh load (download failure, unparseable or empty index)
+  shows a plain error bar — "Couldn't refresh the camera list —
+  check your connection." — with a Retry button, over the saved list.
+  Never a silent empty screen again.
+- `parseIndex` is now a real JSON parse (org.json): field order does
+  not matter, unknown fields are ignored, and one malformed entry is
+  skipped instead of emptying the list. The fallback ladder (fresh →
+  cache → defaults) is extracted as the pure, unit-tested
+  `Streams.resolveServerList`, also reporting `freshFailed`.
+- New tests: the real published index (fetched live Dec 8, 2026)
+  parses to all 11 cams with exactly the six `image` cams flagged as
+  stills; field-order independence; one broken entry does not empty
+  the list; the full resolveServerList fallback matrix.
+- vc7's still labelling, back rule, widget and wallpaper unchanged.
+
 ## Signing
 Fresh release keystore generated for this app only, stored at
 `build-logs/ci-keystore/fernie-cam-release.jks` (chmod 600, gitignored) with its

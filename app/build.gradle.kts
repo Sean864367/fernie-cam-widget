@@ -11,8 +11,8 @@ android {
         applicationId = "ca.seansarrasin.ferniecam"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.6"
+        versionCode = 8
+        versionName = "1.7"
     }
 
     signingConfigs {
@@ -53,4 +53,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
     testImplementation("junit:junit:4.13.2")
+    // vc8: Streams.parseIndex uses the real org.json parser (built into
+    // Android); unit tests need the genuine jar, not the android.jar stub.
+    testImplementation("org.json:json:20240303")
 }
