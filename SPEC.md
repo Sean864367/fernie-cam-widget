@@ -497,6 +497,21 @@ vc8 changes:
   stills; field-order independence; one broken entry does not empty
   the list; the full resolveServerList fallback matrix.
 - vc7's still labelling, back rule, widget and wallpaper unchanged.
+Verification (Dec 7, 2026): first CI run 47981690107 failed to
+compile (smart-cast on the new mutable `activeSnap` property); fixed
+by reading it into a local in `updatePreviewLabel`. CI release run
+47981908714 green — `gradle testDebugUnitTest assembleRelease`
+**BUILD SUCCESSFUL in 38 s**, 45/45 unit tests pass (37 vc7 suite + 8
+new vc8 tests; the Gradle test task fails the build on any failure).
+Published APK inspected locally: `aapt dump badging` →
+`ca.seansarrasin.ferniecam` **versionCode='8' versionName='1.7'**;
+`apksigner verify` → **v2 signature valid**, signer SHA-256
+`d9e31a194760a8b445bc3dd3abdf7c224d77f8a02756a9ad59f408a3fda3f36f`
+— identical to vc5–vc7, so vc8 installs as an update. APK 4,395,744
+bytes, matching the release asset. Prerelease tag
+`apk-vc8-47981908714`, asset `fernie-cam-vc8.apk`. On-device
+confirmation completes when Sean installs vc8 — same sandbox
+emulator limitation as vc1–vc7.
 
 ## Signing
 Fresh release keystore generated for this app only, stored at
