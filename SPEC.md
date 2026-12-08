@@ -94,6 +94,22 @@ app (Dec 4, 2026): no periodic-still cameras. Verified live Dec 4, 2026:
     Water Tower is stream 529396 — already in the app.
   - `grab_image` now sends a browser UA + the stream's page as Referer
     (helps strict image hosts; it did not lift the 511 datacenter block).
+- **vc7 change (Dec 7, 2026, Sean's ruling — honest still labelling):**
+  the six vc6 `image` cams were presented in the picker exactly like the
+  five true streams ("▶ LIVE" badge, "tap picture for live stream"),
+  which was wrong — they are still photos that republish periodically,
+  with no live video. Sean's call: keep the six, labelled honestly.
+  vc7 threads the streams.json `kind` through the grabber (published in
+  each `<id>.json` and in `index.json`) into the app's `CamStream`
+  (`isStillPhoto` when kind = `image`; a missing kind defaults to live
+  for pre-vc7 indexes). In the picker, a still's row badge reads
+  "📷 STILL PHOTO" (amber) instead of "▶ LIVE", its sub-line reads
+  "Still photo — updates periodically", the preview caption reads
+  "still photo, updates periodically (no live video)", the preview
+  never attempts live playback for a still, and tapping a still opens
+  its source page rather than the live player. True streams are
+  unchanged, as is the back-navigation rule (picker is root → "Leave
+  Fernie Cam?" prompt).
 
 ## Multi-stream behaviour (Sean's requirement, added Dec 4, 2026)
 - One widget, **one active stream**. Tapping the widget opens the app's **picker**.

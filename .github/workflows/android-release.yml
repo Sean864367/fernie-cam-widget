@@ -40,16 +40,16 @@ jobs:
 
       - name: Stage APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "fernie-cam-vc6.apk"
-          ls -la fernie-cam-vc6.apk
+          cp app/build/outputs/apk/release/app-release.apk "fernie-cam-vc7.apk"
+          ls -la fernie-cam-vc7.apk
 
       - name: Publish prerelease with APK asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="apk-vc6-${{ github.run_id }}"
+          TAG="apk-vc7-${{ github.run_id }}"
           gh release create "$TAG" --prerelease \
-            --title "Fernie Cam vc6 (${{ github.run_id }})" \
-            --notes "Signed release APK, vc6 (versionName 1.5): 6 new cameras join the picker — Turtle Mountain South Peak and Bellevue (Alberta Geological Survey monitoring cams over the Frank Slide) and Fernie Alpine Resort's Griz Cam, Cedar Bowl, Lizard Bowl and White Pass — all verified live Dec 7, 2026 through the snapshot pipeline (the new still-image cameras show the latest grabbed frame, refreshed server-side every ~15 min). The Alberta 511 cams (Cowley, Lundbreck, the three Crowsnest Pass border cams) and DriveBC cams (Morrissey Junction, Cranbrook) are live too, but both providers block this app's server-side grabber (511 returns 403 to datacenter IPs; DriveBC's image host does not resolve from it), so they are not included. App behaviour is otherwise unchanged from vc5: fullscreen live player for the original video streams, back-navigation exit confirmation at the picker, widget and live wallpaper unchanged. Sideload on the Pixel: download fernie-cam-vc6.apk, open it, allow install when prompted." \
-            fernie-cam-vc6.apk
+            --title "Fernie Cam vc7 (${{ github.run_id }})" \
+            --notes "Signed release APK, vc7 (versionName 1.6): honest labelling for the still-photo cameras. The six cameras added in vc6 (Turtle Mountain South Peak and Bellevue, Fernie Alpine's Griz Cam, Cedar Bowl, Lizard Bowl and White Pass) are still photos that update periodically — not live video — and vc6 showed them with a LIVE badge. They now carry a 📷 STILL PHOTO badge in the picker, a 'Still photo — updates periodically' caption, and tapping one opens its source page instead of the live player. The five true video streams keep their ▶ LIVE badge and fullscreen player, unchanged. Back-navigation exit confirmation at the picker, widget and live wallpaper unchanged. Sideload on the Pixel: download fernie-cam-vc7.apk, open it, allow install when prompted." \
+            fernie-cam-vc7.apk
           echo "Published $TAG"

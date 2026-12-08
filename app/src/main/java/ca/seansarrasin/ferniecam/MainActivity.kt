@@ -39,6 +39,14 @@ import java.util.concurrent.Executors
  * stream connects and whenever live playback is unavailable. Local
  * streams keep the snapshot-only preview.
  *
+ * vc7 (Sean's ruling, Dec 7, 2026): the six still-photo cameras added
+ * in vc6 (kind "image" — Turtle Mountain ×2, Fernie Alpine ×4) stay in
+ * the app but are labelled honestly everywhere they appear: their row
+ * badge reads "📷 STILL PHOTO" (not "▶ LIVE"), their row sub-line and
+ * the preview caption say the photo updates periodically, and tapping
+ * one opens its source page instead of the live player — there is no
+ * live video to play. True streams keep the "▶ LIVE" badge.
+ *
  * Back navigation (Sean's standing rule, Dec 6, 2026): this picker is
  * the app's root screen, so back asks "Leave Fernie Cam?" before
  * exiting. Back from the player or the add-stream screen returns here
@@ -138,6 +146,14 @@ class MainActivity : ComponentActivity() {
                 if (bmp != null) preview.setImageBitmap(bmp)
                 previewLabel.text = when {
                     active == null -> "No streams yet — add one below."
+                    active.isStillPhoto && activeSnap?.capturedAt != null -> {
+                        val at = activeSnap.capturedAt!!
+                        "${active.name}\n${SnapshotFetcher.timeText(at)} · " +
+                            SnapshotFetcher.ageText(at, Instant.now()) +
+                            " — still photo, updates periodically (no live video)"
+                    }
+                    active.isStillPhoto ->
+                        "${active.name} — still photo, updates periodically (no live video)"
                     activeSnap?.capturedAt != null -> {
                         val at = activeSnap.capturedAt!!
                         "${active.name}\n${SnapshotFetcher.timeText(at)} · " +
@@ -162,6 +178,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun startPreviewPlayback(stream: CamStream) {
         stopPreviewPlayback()
+        if (stream.isStillPhoto) return // stills have no live video to preview
         val metaUrl = stream.metaUrl ?: return // local streams: snapshot only
         val generation = previewGeneration
         executor.execute {
@@ -289,8 +306,14 @@ class MainActivity : ComponentActivity() {
      * Server streams carry a meta JSON with a live-playback URL (vc3):
      * open the in-app player, which falls back to the stream's page on
      * its own if playback fails. Local streams open their page directly.
+     * Still-photo cameras (vc7) have no live video at all: they open
+     * their source page directly too, never the player.
      */
     private fun playOrOpen(stream: CamStream) {
+        if (stream.isStillPhoto) {
+            openLive(stream)
+            return
+        }
         val metaUrl = stream.metaUrl
         if (metaUrl != null) {
             val intent = Intent(this, PlayerActivity::class.java)
@@ -330,7 +353,15 @@ class MainActivity : ComponentActivity() {
             sub.text = when {
                 stream.id == activeId -> "Showing on widget"
                 stream.removable -> "Added by you"
+                stream.isStillPhoto -> "Still photo — updates periodically"
                 else -> "Live stream"
+            }
+            if (stream.isStillPhoto) {
+                live.text = "📷 STILL PHOTO"
+                live.setTextColor(0xFFFFC46B.toInt())
+            } else {
+                live.text = "▶ LIVE"
+                live.setTextColor(0xFF7FD4FF.toInt())
             }
             live.setOnClickListener { playOrOpen(stream) }
             remove.visibility = if (stream.removable) View.VISIBLE else View.GONE

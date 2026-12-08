@@ -23,8 +23,12 @@ Stream kinds:
              With no resolver, "playlist_url" is used as-is.
              ffmpeg then extracts one frame from the live edge.
 
-All sources are genuine live video feeds — no periodic-still cameras
-(Sean's standing rule for this app). A stream may set "min_luma" to
+Most sources are genuine live video feeds. The "image" kind is the one
+exception: still-photo cameras Sean explicitly approved keeping in vc7
+(Dec 7, 2026) on the condition that the app labels them honestly as
+still photos, never as live video — the "kind" published in each
+stream's meta JSON and in index.json is what the app labels from.
+A stream may set "min_luma" to
 override the near-black rejection floor (dark night scenes on unlit
 roads/slopes measure below the default 40; a true black slate is ~16).
 
@@ -351,6 +355,7 @@ def main() -> int:
             meta = {
                 "captured_at_utc": captured.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "mean_luma": round(luma, 1),
+                "kind": stream["kind"],
             }
             meta.update(live)
             (out_dir / f"{sid}.json").write_text(json.dumps(meta, indent=2) + "\n")
@@ -383,6 +388,7 @@ def main() -> int:
                 "id": sid,
                 "name": stream["name"],
                 "page_url": stream["page_url"],
+                "kind": stream["kind"],
                 "captured_at_utc": meta.get("captured_at_utc"),
             })
     (out_dir / "index.json").write_text(

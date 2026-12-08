@@ -42,6 +42,47 @@ class StreamsTest {
     }
 
     @Test
+    fun parseIndex_readsKind_stillPhotoFlagged() {
+        // vc7: the grabber publishes each stream's streams.json "kind" in
+        // the index; "image" cameras are still photos, never live video.
+        val json = """
+            {
+              "streams": [
+                {
+                  "id": "turtle-mountain-bellevue",
+                  "name": "Turtle Mountain — Bellevue",
+                  "page_url": "https://static.ags.aer.ca/files/turtleMountain/Bellevue.jpg",
+                  "kind": "image",
+                  "captured_at_utc": "2026-12-07T21:01:19Z"
+                },
+                {
+                  "id": "pass-powderkeg",
+                  "name": "Pass Powderkeg",
+                  "page_url": "https://www.passpowderkeg.com/home/snowcam/",
+                  "kind": "hls",
+                  "captured_at_utc": "2026-12-07T21:01:19Z"
+                }
+              ]
+            }
+        """.trimIndent()
+        val streams = Streams.parseIndex(json)
+        assertEquals(2, streams.size)
+        assertEquals("image", streams[0].kind)
+        assertEquals(true, streams[0].isStillPhoto)
+        assertEquals("hls", streams[1].kind)
+        assertEquals(false, streams[1].isStillPhoto)
+    }
+
+    @Test
+    fun parseIndex_missingKind_defaultsToLive() {
+        // Indexes published before vc7 carry no kind; those streams are
+        // the original live ones, so absence must not flag a still.
+        val streams = Streams.parseIndex(indexJson)
+        assertEquals(2, streams.size)
+        assertTrue(streams.none { it.isStillPhoto })
+    }
+
+    @Test
     fun parseIndex_malformedReturnsEmpty() {
         assertTrue(Streams.parseIndex("not json at all").isEmpty())
         assertTrue(Streams.parseIndex("").isEmpty())

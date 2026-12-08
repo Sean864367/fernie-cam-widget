@@ -19,7 +19,25 @@ data class CamStream(
     val imageUrl: String?,
     val metaUrl: String?,
     val removable: Boolean,
-)
+    /** Source kind from streams.json ("angelcam"/"hls"/"mjpeg"/"image"). */
+    val kind: String = KIND_LIVE,
+) {
+    /**
+     * True for the still-photo cameras (kind "image"): they republish a
+     * still JPEG periodically and have NO live video. The UI must label
+     * them as still photos, never as live (Sean's vc7 ruling, Dec 7,
+     * 2026 — the six stills stay in the app only while honestly labelled).
+     */
+    val isStillPhoto: Boolean get() = kind == KIND_IMAGE
+
+    companion object {
+        /** streams.json kind for still-photo cameras. */
+        const val KIND_IMAGE = "image"
+
+        /** Default for entries that carry no kind: a live video stream. */
+        const val KIND_LIVE = "live"
+    }
+}
 
 object Streams {
 
@@ -68,7 +86,8 @@ object Streams {
 
     private val INDEX_ENTRY = Regex(
         "\\{\\s*\"id\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"name\"\\s*:\\s*\"([^\"]+)\"\\s*," +
-            "\\s*\"page_url\"\\s*:\\s*\"([^\"]+)\""
+            "\\s*\"page_url\"\\s*:\\s*\"([^\"]+)\"" +
+            "(?:\\s*,\\s*\"kind\"\\s*:\\s*\"([^\"]+)\")?"
     )
 
     /** Parse the server index.json into server streams. Malformed input → empty list. */
@@ -83,6 +102,9 @@ object Streams {
                     imageUrl = "$SNAPSHOT_BASE/$id.jpg",
                     metaUrl = "$SNAPSHOT_BASE/$id.json",
                     removable = false,
+                    kind = m.groupValues.getOrNull(4)?.takeIf { it.isNotEmpty() }
+                        ?.let { unescapeJsonString(it) }
+                        ?: CamStream.KIND_LIVE,
                 )
             }.toList()
         } catch (e: Exception) {
