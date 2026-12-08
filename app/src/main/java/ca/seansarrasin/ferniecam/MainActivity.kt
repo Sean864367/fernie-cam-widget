@@ -193,18 +193,19 @@ class MainActivity : ComponentActivity() {
     private var activeSnapStreamId: String? = null
 
     private fun updatePreviewLabel(active: CamStream?) {
+        val snap = activeSnap // local copy: the property is mutable, no smart cast
         previewLabel.text = when {
             active == null -> "No streams yet — add one below."
-            active.isStillPhoto && activeSnap?.capturedAt != null -> {
-                val at = activeSnap.capturedAt!!
+            active.isStillPhoto && snap?.capturedAt != null -> {
+                val at = snap.capturedAt!!
                 "${active.name}\n${SnapshotFetcher.timeText(at)} · " +
                     SnapshotFetcher.ageText(at, Instant.now()) +
                     " — still photo, updates periodically (no live video)"
             }
             active.isStillPhoto ->
                 "${active.name} — still photo, updates periodically (no live video)"
-            activeSnap?.capturedAt != null -> {
-                val at = activeSnap.capturedAt!!
+            snap?.capturedAt != null -> {
+                val at = snap.capturedAt!!
                 "${active.name}\n${SnapshotFetcher.timeText(at)} · " +
                     SnapshotFetcher.ageText(at, Instant.now()) +
                     " — tap picture for live stream"
