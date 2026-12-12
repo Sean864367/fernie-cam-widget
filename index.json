@@ -1,0 +1,81 @@
+{
+  "streams": [
+    {
+      "id": "fernie-fox",
+      "name": "Fernie \u2014 Fernie Fox Hotel",
+      "page_url": "https://ferniefoxhotel.com/live-fernie-weather/",
+      "kind": "angelcam",
+      "captured_at_utc": "2026-12-12T02:57:30Z"
+    },
+    {
+      "id": "fernie-golf",
+      "name": "Fernie Golf Club",
+      "page_url": "http://184.68.127.82:89/mjpg/video.mjpg",
+      "kind": "mjpeg",
+      "captured_at_utc": "2026-12-12T02:58:07Z"
+    },
+    {
+      "id": "pass-powderkeg",
+      "name": "Pass Powderkeg",
+      "page_url": "https://www.passpowderkeg.com/home/snowcam/",
+      "kind": "hls",
+      "captured_at_utc": "2026-12-12T02:58:08Z"
+    },
+    {
+      "id": "lethbridge-water-tower",
+      "name": "Lethbridge Water Tower",
+      "page_url": "https://hdontap.com/stream/529396/lethbridge-alberta-watertower-live-webcam/",
+      "kind": "hls",
+      "captured_at_utc": "2026-12-12T02:58:23Z"
+    },
+    {
+      "id": "whoop-up-drive",
+      "name": "Whoop-Up Drive",
+      "page_url": "https://westlethbridgeweather.com/camera/",
+      "kind": "hls",
+      "captured_at_utc": "2026-12-12T02:58:28Z"
+    },
+    {
+      "id": "turtle-mountain-south-peak",
+      "name": "Turtle Mountain \u2014 South Peak",
+      "page_url": "https://static.ags.aer.ca/files/turtleMountain/SouthPeak.jpg",
+      "kind": "image",
+      "captured_at_utc": "2026-12-12T02:58:28Z"
+    },
+    {
+      "id": "turtle-mountain-bellevue",
+      "name": "Turtle Mountain \u2014 Bellevue",
+      "page_url": "https://static.ags.aer.ca/files/turtleMountain/Bellevue.jpg",
+      "kind": "image",
+      "captured_at_utc": "2026-12-12T02:58:29Z"
+    },
+    {
+      "id": "fernie-alpine-griz",
+      "name": "Fernie Alpine \u2014 Griz Cam",
+      "page_url": "https://skifernie.com/conditions/mountain-cam/",
+      "kind": "image",
+      "captured_at_utc": "2026-12-12T02:58:29Z"
+    },
+    {
+      "id": "fernie-alpine-cedar-bowl",
+      "name": "Fernie Alpine \u2014 Cedar Bowl",
+      "page_url": "https://skifernie.com/conditions/mountain-cam/",
+      "kind": "image",
+      "captured_at_utc": "2026-12-12T02:58:30Z"
+    },
+    {
+      "id": "fernie-alpine-lizard-bowl",
+      "name": "Fernie Alpine \u2014 Lizard Bowl",
+      "page_url": "https://skifernie.com/conditions/mountain-cam/",
+      "kind": "image",
+      "captured_at_utc": "2026-12-12T02:58:31Z"
+    },
+    {
+      "id": "fernie-alpine-white-pass",
+      "name": "Fernie Alpine \u2014 White Pass",
+      "page_url": "https://skifernie.com/conditions/mountain-cam/",
+      "kind": "image",
+      "captured_at_utc": "2026-12-09T13:19:59Z"
+    }
+  ]
+}

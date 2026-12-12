@@ -1,0 +1,8 @@
+{
+  "captured_at_utc": "2026-12-12T02:57:30Z",
+  "mean_luma": 87.8,
+  "kind": "angelcam",
+  "hls_url": "https://e1-na8.angelcam.com/cameras/121292/streams/hls/playlist.m3u8?token=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9%2EeyJpYXQiOjE3OTcwNDQyNzcsIm5iZiI6MTc5NzA0NDE1NywiZXhwIjoxNzk3MDUxNDc3LCJkaWQiOiIxMjEyOTIifQ%2Ew%2Dsy43if6SZxYHpnJv9FqAgZ29O8cFJHthevWEvoaRI",
+  "hls_fetched_at_utc": "2026-12-12T02:57:57Z",
+  "iframe_url": "https://v.angelcam.com/iframe?v=9kyzn42ey4"
+}
