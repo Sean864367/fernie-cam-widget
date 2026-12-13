@@ -577,6 +577,43 @@ confirmation (grouped tabs, favourites, Powderkeg start time)
 completes when Sean installs vc9 — same sandbox emulator
 limitation as vc1–vc8.
 
+## vc10 (1.8.1) — emergency fix: vc9 crashed on open
+
+Sean installed vc9 on his Pixel 10 Pro (Dec 13, 2026 ~12:08 AM) and
+the app would not open. Root cause, pinned and reproduced on the JVM:
+vc9's PlayerFactory handed PlaybackTuning's values to media3's
+`DefaultLoadControl.Builder.setBufferDurationsMs(min, max,
+forPlayback, afterRebuffer)` = (1 000, 20 000, 500, 1 500). media3
+1.4.1 asserts `minBufferMs >= bufferForPlaybackAfterRebufferMs`
+(bytecode-verified in the shipped jar; the assertion lives in
+setBufferDurationsMs, DefaultLoadControl.java:176), so the call threw
+`IllegalArgumentException: minBufferMs cannot be less than
+bufferForPlaybackAfterRebufferMs`. MainActivity builds the hero
+player during its first render whenever the selected camera is a
+live stream, so the throw killed the app on open, every launch.
+vc8 used a plain default ExoPlayer — no LoadControl — and worked.
+
+Fix: MIN_BUFFER_MS 1 000 → 5 000 and
+BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS 1 500 → 2 500 (all media3
+orderings satisfied with margin; the 500 ms fast start — the actual
+Powderkeg point — is unchanged). PlayerFactory now also falls back
+to a default player if tuned construction ever throws, so a tuning
+mistake can never again take down launch. Regression coverage:
+PlaybackTuningTest gains `minBuffer_coversAfterRebufferRequirement`
+(the exact ordering vc9's suite missed) and
+`media3AcceptsTheTunedDurations`, which executes the real media3
+call with the shipped constants. Negative control: run against the
+vc9 constants, both new tests fail, the media3 one throwing at
+DefaultLoadControl.java:176 — the production crash, caught by the
+suite. Everything else is vc9 unchanged (applicationId, signing,
+streams.json, snapshot formats).
+
+Verification: local pure harness 66 run, 65 pass — the one failure
+is the pre-existing sandbox-tzdata `labelFormats_inFernieZone`
+(passed on CI in vc8/vc9; untouched here). PlayerFactory.kt +
+PlaybackTuning.kt compile clean against android.jar + media3 jars.
+CI + shipped-APK inspection recorded below after the release run.
+
 ## Signing
 Fresh release keystore generated for this app only, stored at
 `build-logs/ci-keystore/fernie-cam-release.jks` (chmod 600, gitignored) with its

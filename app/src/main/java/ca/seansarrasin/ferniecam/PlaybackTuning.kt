@@ -13,10 +13,23 @@ package ca.seansarrasin.ferniecam
  * these cams) renders the first frame as soon as the first segment
  * lands, while a 20 s ceiling keeps a healthy cushion once playing.
  * MJPEG and still-photo paths do not use these values.
+ *
+ * vc10 fix — media3's DefaultLoadControl.Builder.setBufferDurationsMs
+ * ASSERTS an ordering on these values and throws
+ * IllegalArgumentException when it is violated:
+ *   minBufferMs >= bufferForPlaybackMs
+ *   minBufferMs >= bufferForPlaybackAfterRebufferMs
+ *   maxBufferMs >= minBufferMs
+ * vc9 shipped MIN 1 000 < AFTER_REBUFFER 1 500, so building ANY tuned
+ * player threw on the main thread and vc9 crashed on open (the hero
+ * preview builds a player during the first render). The values below
+ * satisfy every assertion with margin while keeping the 500 ms
+ * fast start; PlaybackTuningTest executes the real media3 call so a
+ * bad edit fails the test suite instead of shipping.
  */
 object PlaybackTuning {
-    const val MIN_BUFFER_MS = 1_000
+    const val MIN_BUFFER_MS = 5_000
     const val MAX_BUFFER_MS = 20_000
     const val BUFFER_FOR_PLAYBACK_MS = 500
-    const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 1_500
+    const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2_500
 }

@@ -1,5 +1,6 @@
 package ca.seansarrasin.ferniecam
 
+import androidx.media3.exoplayer.DefaultLoadControl
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,5 +24,38 @@ class PlaybackTuningTest {
         assertTrue(PlaybackTuning.MIN_BUFFER_MS >= PlaybackTuning.BUFFER_FOR_PLAYBACK_MS)
         assertTrue(PlaybackTuning.MAX_BUFFER_MS >= PlaybackTuning.MIN_BUFFER_MS)
         assertTrue(PlaybackTuning.MAX_BUFFER_MS <= 60_000)
+    }
+
+    /**
+     * Regression test for the vc9 crash-on-open: media3 asserts
+     * minBufferMs >= bufferForPlaybackAfterRebufferMs, and vc9 shipped
+     * 1 000 < 1 500. The vc9 version of this suite checked the other
+     * two orderings but not this one — that gap is what let the crash
+     * ship. (Added in vc10.)
+     */
+    @Test
+    fun minBuffer_coversAfterRebufferRequirement() {
+        assertTrue(
+            PlaybackTuning.MIN_BUFFER_MS >=
+                PlaybackTuning.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+        )
+    }
+
+    /**
+     * Execute the exact media3 call PlayerFactory makes. In vc9 this
+     * threw IllegalArgumentException ("minBufferMs cannot be less
+     * than bufferForPlaybackAfterRebufferMs") on the main thread the
+     * first time a player was built, killing the app on open. If a
+     * future tuning edit breaks media3's ordering again, this test —
+     * not Sean's phone — finds it.
+     */
+    @Test
+    fun media3AcceptsTheTunedDurations() {
+        DefaultLoadControl.Builder().setBufferDurationsMs(
+            PlaybackTuning.MIN_BUFFER_MS,
+            PlaybackTuning.MAX_BUFFER_MS,
+            PlaybackTuning.BUFFER_FOR_PLAYBACK_MS,
+            PlaybackTuning.BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+        )
     }
 }
