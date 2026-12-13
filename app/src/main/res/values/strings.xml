@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Fernie Cam</string>
-    <string name="widget_description">Latest frame from your selected live stream — Fernie by default. Tap to switch streams.</string>
-    <string name="wallpaper_label">Fernie Cam Live Wallpaper</string>
-    <string name="wallpaper_description">Your active stream — Fernie by default — as your phone background, refreshed about every 30 minutes. Switch streams in the app and the wallpaper follows.</string>
+    <string name="app_name">Peak Cams</string>
+    <string name="widget_description">Latest frame from your selected camera — Fernie by default. Tap to switch cameras.</string>
+    <string name="wallpaper_label">Peak Cams Live Wallpaper</string>
+    <string name="wallpaper_description">Your selected camera — Fernie by default — as your phone background, refreshed about every 30 minutes. Switch cameras in the app and the wallpaper follows.</string>
 </resources>

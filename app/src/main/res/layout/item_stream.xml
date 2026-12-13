@@ -4,15 +4,16 @@
     android:layout_height="wrap_content"
     android:orientation="horizontal"
     android:padding="10dp"
-    android:gravity="center_vertical">
+    android:gravity="center_vertical"
+    android:background="#FFFFFF">
 
     <ImageView
         android:id="@+id/row_thumb"
         android:layout_width="96dp"
         android:layout_height="54dp"
         android:scaleType="centerCrop"
-        android:background="#000000"
-        android:contentDescription="Stream thumbnail" />
+        android:background="#DCE5EA"
+        android:contentDescription="Camera thumbnail" />
 
     <LinearLayout
         android:layout_width="0dp"
@@ -25,7 +26,7 @@
             android:id="@+id/row_name"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textColor="#FFFFFF"
+            android:textColor="@color/pc_ink"
             android:textSize="15sp"
             android:maxLines="2"
             android:ellipsize="end" />
@@ -34,25 +35,57 @@
             android:id="@+id/row_sub"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:textColor="#9FB8C4"
+            android:textColor="@color/pc_slate"
             android:textSize="12sp" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/row_live"
+    <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:padding="10dp"
-        android:textColor="#7FD4FF"
-        android:textSize="13sp"
-        android:text="▶ LIVE" />
+        android:orientation="vertical"
+        android:gravity="end">
 
-    <TextView
-        android:id="@+id/row_remove"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:padding="10dp"
-        android:textColor="#FF9A8A"
-        android:textSize="15sp"
-        android:text="✕" />
+        <TextView
+            android:id="@+id/row_live"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/row_check"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:padding="6dp"
+                android:text="✓"
+                android:textColor="@color/pc_pine"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                android:contentDescription="Showing on widget and wallpaper" />
+
+            <TextView
+                android:id="@+id/row_fav"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:padding="6dp"
+                android:textSize="17sp"
+                android:contentDescription="Toggle favourite" />
+
+            <TextView
+                android:id="@+id/row_remove"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:padding="6dp"
+                android:text="✕"
+                android:textColor="#D06A5E"
+                android:textSize="15sp"
+                android:contentDescription="Remove this camera" />
+        </LinearLayout>
+    </LinearLayout>
 </LinearLayout>

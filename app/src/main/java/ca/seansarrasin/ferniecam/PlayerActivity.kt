@@ -43,6 +43,13 @@ import kotlin.math.abs
  * chrome starts hidden, a tap on the video toggles chrome + system
  * bars, and visible chrome auto-hides after ~3 s. These cameras are
  * silent; no audio handling is needed.
+ *
+ * vc9 ("Peak Cams"): the player reuses the meta MainActivity
+ * pre-warmed into LiveLinkLoader's cache (error recovery still
+ * refetches fresh), plays through the tuned PlaybackTuning buffers,
+ * and holds the camera's latest snapshot as a poster until the first
+ * frame renders — the Nest/Powderkeg chain is slow enough that the
+ * wait used to be a black screen.
  */
 class PlayerActivity : Activity() {
 
@@ -50,6 +57,7 @@ class PlayerActivity : Activity() {
         const val EXTRA_NAME = "ca.seansarrasin.ferniecam.extra.NAME"
         const val EXTRA_PAGE_URL = "ca.seansarrasin.ferniecam.extra.PAGE_URL"
         const val EXTRA_META_URL = "ca.seansarrasin.ferniecam.extra.META_URL"
+        const val EXTRA_STREAM_ID = "ca.seansarrasin.ferniecam.extra.STREAM_ID"
         private const val CHROME_HIDE_DELAY_MS = 3_000L
     }
 
@@ -58,6 +66,7 @@ class PlayerActivity : Activity() {
 
     private lateinit var playerView: PlayerView
     private lateinit var mjpegView: ImageView
+    private lateinit var posterView: ImageView
     private lateinit var chrome: View
     private lateinit var statusText: TextView
     private lateinit var errorPanel: View
@@ -107,6 +116,7 @@ class PlayerActivity : Activity() {
         setContentView(R.layout.activity_player)
         playerView = findViewById(R.id.player_view)
         mjpegView = findViewById(R.id.mjpeg_view)
+        posterView = findViewById(R.id.player_poster)
         chrome = findViewById(R.id.player_chrome)
         statusText = findViewById(R.id.player_status)
         errorPanel = findViewById(R.id.player_error)
@@ -121,7 +131,30 @@ class PlayerActivity : Activity() {
         mjpegView.setOnTouchListener(videoTapListener)
         chrome.visibility = View.GONE
         enterFullscreen()
+        loadPoster()
         loadLinkAndPlay()
+    }
+
+    /**
+     * vc9: put the camera's latest snapshot behind the (not yet
+     * rendering) video so a slow stream — the Nest camera above all —
+     * opens onto its last frame instead of a black wait. The poster
+     * hides the moment the first real frame renders.
+     */
+    private fun loadPoster() {
+        val streamId = intent.getStringExtra(EXTRA_STREAM_ID) ?: return
+        executor.execute {
+            val snap = SnapshotFetcher.loadCache(filesDir, streamId) ?: return@execute
+            val bmp = FernieCamWidgetProvider.decodeDownscaled(snap.imageBytes)
+                ?: return@execute
+            runOnUiThread {
+                if (!isFinishing) posterView.setImageBitmap(bmp)
+            }
+        }
+    }
+
+    private fun hidePoster() {
+        posterView.visibility = View.GONE
     }
 
     override fun onResume() {
@@ -236,11 +269,15 @@ class PlayerActivity : Activity() {
         showStatus(null)
         playerView.visibility = View.VISIBLE
         mjpegView.visibility = View.GONE
-        val exo = ExoPlayer.Builder(this).build()
+        val exo = PlayerFactory.tunedPlayer(this)
         player = exo
         playerView.player = exo
         playerView.keepScreenOn = true
         exo.addListener(object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                hidePoster()
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 onPlaybackFailed()
             }
@@ -261,6 +298,7 @@ class PlayerActivity : Activity() {
                 runOnUiThread {
                     if (!isFinishing && !gaveUp) {
                         mjpegView.setImageBitmap(bmp)
+                        hidePoster()
                         showStatus(null)
                     }
                 }
@@ -307,7 +345,8 @@ class PlayerActivity : Activity() {
         metaRefetchTried = true
         showStatus("Reconnecting…")
         executor.execute {
-            val loaded = LiveLinkLoader.fetchMeta(meta)
+            // Error recovery must re-read the meta, never the cache.
+            val loaded = LiveLinkLoader.fetchMeta(meta, allowCache = false)
             runOnUiThread {
                 if (isFinishing || gaveUp) return@runOnUiThread
                 if (loaded != null) metaInfo = loaded.info
@@ -329,6 +368,7 @@ class PlayerActivity : Activity() {
 
     private fun retryFromError() {
         errorPanel.visibility = View.GONE
+        posterView.visibility = View.VISIBLE
         gaveUp = false
         freshResolveTried = false
         metaRefetchTried = false

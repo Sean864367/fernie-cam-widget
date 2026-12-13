@@ -5,14 +5,13 @@ import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
-import android.view.ViewGroup
-import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.ImageView
-import android.widget.ListView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -26,12 +25,12 @@ import java.time.Instant
 import java.util.concurrent.Executors
 
 /**
- * Stream picker — what opens when the widget is tapped.
- * Tap a row: that stream becomes the widget's stream.
- * ▶ LIVE (and tapping the preview) opens the in-app live player for
+ * Camera picker — what opens when the widget is tapped.
+ * Tap a row: that camera becomes the widget + wallpaper camera.
+ * The badge (or the hero picture) opens the in-app live player for
  * server streams — they publish a playable URL in their meta JSON;
  * user-added streams have no meta JSON and open their page instead.
- * ✕ removes a user-added stream.
+ * ✕ removes a user-added camera; ☆/★ toggles a favourite.
  *
  * Since vc4 the preview at the top also streams the active server
  * stream live (same link loading as the fullscreen player, including
@@ -39,25 +38,36 @@ import java.util.concurrent.Executors
  * stream connects and whenever live playback is unavailable. Local
  * streams keep the snapshot-only preview.
  *
- * vc7 (Sean's ruling, Dec 7, 2026): the six still-photo cameras added
- * in vc6 (kind "image" — Turtle Mountain ×2, Fernie Alpine ×4) stay in
- * the app but are labelled honestly everywhere they appear: their row
- * badge reads "📷 STILL PHOTO" (not "▶ LIVE"), their row sub-line and
- * the preview caption say the photo updates periodically, and tapping
- * one opens its source page instead of the live player — there is no
- * live video to play. True streams keep the "▶ LIVE" badge.
+ * vc7 (Sean's ruling, Dec 7, 2026): the six still-photo cameras
+ * (kind "image" — Turtle Mountain ×2, Fernie Alpine ×4) stay in the
+ * app but are labelled honestly everywhere: "📷 STILL PHOTO" badge,
+ * "still photo, updates periodically" wording, and tapping one opens
+ * its source page instead of the live player. True streams keep the
+ * LIVE badge.
  *
  * vc8: the picker no longer waits on the network to show anything —
  * the saved list renders first, the fresh index and thumbnails follow,
  * and a failed refresh shows an error bar with Retry instead of the
  * silent empty screen vc7 could produce on a stalled connection.
  *
- * Back navigation (Sean's standing rule, Dec 6, 2026): this picker is
- * the app's root screen, so back asks "Leave Fernie Cam?" before
- * exiting. Back from the player or the add-stream screen returns here
- * as usual.
+ * vc9 ("Peak Cams", Sean-approved Stitch redesign): light theme,
+ * cameras grouped by area (Fernie / Crowsnest Pass / Lethbridge /
+ * Your cameras), bottom navigation with Cams / Favourites / Settings
+ * tabs, a real favourites set persisted in prefs, and a Settings tab
+ * (selected camera, version, source-page + wallpaper + add actions).
+ * Powderkeg fast-start: every live server stream's meta is pre-warmed
+ * into LiveLinkLoader's cache on app open, the hero/fullscreen
+ * players use the tuned PlaybackTuning buffers, and the snapshot
+ * stays up as a poster until the first frame renders.
+ *
+ * Back navigation (Sean's standing rule, Dec 6, 2026): this screen is
+ * the app's root — back on a non-Cams tab returns to the Cams tab;
+ * back on Cams asks "Leave Peak Cams?" before exiting. Back from the
+ * player or the add-camera screen returns here as usual.
  */
 class MainActivity : ComponentActivity() {
+
+    private enum class Tab { CAMS, FAVOURITES, SETTINGS }
 
     private val executor = Executors.newCachedThreadPool()
     private lateinit var previewContainer: View
@@ -65,12 +75,26 @@ class MainActivity : ComponentActivity() {
     private lateinit var previewPlayer: PlayerView
     private lateinit var previewMjpeg: ImageView
     private lateinit var previewLabel: TextView
-    private lateinit var listView: ListView
+    private lateinit var heroBadge: TextView
+    private lateinit var heroName: TextView
+    private lateinit var headerCount: TextView
+    private lateinit var camsContainer: LinearLayout
+    private lateinit var favouritesContainer: LinearLayout
+    private lateinit var favouritesEmpty: TextView
+    private lateinit var panelCams: View
+    private lateinit var panelFavourites: View
+    private lateinit var panelSettings: View
+    private lateinit var navCams: TextView
+    private lateinit var navFavourites: TextView
+    private lateinit var navSettings: TextView
+    private lateinit var settingsSelected: TextView
+    private lateinit var settingsVersion: TextView
     private lateinit var errorBar: View
     private lateinit var errorText: TextView
     private var streams: List<CamStream> = emptyList()
+    private var favouriteIds: Set<String> = emptySet()
     private var activeId: String? = null
-    private var adapter: StreamAdapter? = null
+    private var currentTab: Tab = Tab.CAMS
     private val thumbs = mutableMapOf<String, Bitmap>()
 
     /** Latest snapshot of the active stream (drives the preview caption). */
@@ -93,23 +117,57 @@ class MainActivity : ComponentActivity() {
         previewPlayer = findViewById(R.id.preview_player)
         previewMjpeg = findViewById(R.id.preview_mjpeg)
         previewLabel = findViewById(R.id.preview_label)
-        listView = findViewById(R.id.stream_list)
+        heroBadge = findViewById(R.id.hero_badge)
+        heroName = findViewById(R.id.hero_name)
+        headerCount = findViewById(R.id.header_count)
+        camsContainer = findViewById(R.id.cams_container)
+        favouritesContainer = findViewById(R.id.favourites_container)
+        favouritesEmpty = findViewById(R.id.favourites_empty)
+        panelCams = findViewById(R.id.panel_cams)
+        panelFavourites = findViewById(R.id.panel_favourites)
+        panelSettings = findViewById(R.id.panel_settings)
+        navCams = findViewById(R.id.nav_cams)
+        navFavourites = findViewById(R.id.nav_favourites)
+        navSettings = findViewById(R.id.nav_settings)
+        settingsSelected = findViewById(R.id.settings_selected)
+        settingsVersion = findViewById(R.id.settings_version)
         errorBar = findViewById(R.id.error_bar)
         errorText = findViewById(R.id.error_text)
         findViewById<Button>(R.id.retry_button).setOnClickListener { reload() }
         findViewById<Button>(R.id.add_button).setOnClickListener {
             startActivity(Intent(this, AddStreamActivity::class.java))
         }
-        findViewById<Button>(R.id.wallpaper_button).setOnClickListener {
+        findViewById<View>(R.id.hero_refresh).setOnClickListener {
+            activeStream()?.let { startPreviewPlayback(it, bypassCache = true) }
+        }
+        findViewById<View>(R.id.hero_fullscreen).setOnClickListener {
+            activeStream()?.let { playOrOpen(it) }
+        }
+        findViewById<Button>(R.id.settings_open_page).setOnClickListener {
+            activeStream()?.let { openLive(it) }
+        }
+        findViewById<Button>(R.id.settings_wallpaper).setOnClickListener {
             openWallpaperPicker()
         }
+        findViewById<Button>(R.id.settings_add).setOnClickListener {
+            startActivity(Intent(this, AddStreamActivity::class.java))
+        }
+        navCams.setOnClickListener { showTab(Tab.CAMS) }
+        navFavourites.setOnClickListener { showTab(Tab.FAVOURITES) }
+        navSettings.setOnClickListener { showTab(Tab.SETTINGS) }
         previewContainer.setOnClickListener {
             activeStream()?.let { playOrOpen(it) }
         }
+        settingsVersion.text = appVersionText()
+        showTab(Tab.CAMS)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (currentTab != Tab.CAMS) {
+                    showTab(Tab.CAMS)
+                    return
+                }
                 AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Leave Fernie Cam?")
+                    .setTitle("Leave Peak Cams?")
                     .setNegativeButton("Stay", null)
                     .setPositiveButton("Leave") { _, _ -> finish() }
                     .show()
@@ -127,6 +185,40 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    private fun appVersionText(): String {
+        val version = try {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+        } catch (e: Exception) {
+            "?"
+        }
+        return "Peak Cams version $version"
+    }
+
+    // -------------------------------------------------------------- tabs
+
+    private fun showTab(tab: Tab) {
+        currentTab = tab
+        panelCams.visibility = if (tab == Tab.CAMS) View.VISIBLE else View.GONE
+        panelFavourites.visibility = if (tab == Tab.FAVOURITES) View.VISIBLE else View.GONE
+        panelSettings.visibility = if (tab == Tab.SETTINGS) View.VISIBLE else View.GONE
+        styleNav(navCams, tab == Tab.CAMS)
+        styleNav(navFavourites, tab == Tab.FAVOURITES)
+        styleNav(navSettings, tab == Tab.SETTINGS)
+    }
+
+    private fun styleNav(nav: TextView, selected: Boolean) {
+        if (selected) {
+            nav.setBackgroundResource(R.drawable.nav_selected)
+            nav.setTextColor(getColor(R.color.pc_pine))
+            nav.setTypeface(null, Typeface.BOLD)
+        } else {
+            nav.background = null
+            nav.setTextColor(getColor(R.color.pc_slate))
+            nav.setTypeface(null, Typeface.NORMAL)
+        }
+    }
+
     private fun activeStream(): CamStream? =
         Streams.resolveActive(streams, activeId)
 
@@ -139,6 +231,9 @@ class MainActivity : ComponentActivity() {
      * vc7. Now the saved list renders first, the fresh index replaces
      * it when it lands, thumbnails stream in row by row, and a failed
      * refresh shows a plain error with a Retry button.
+     *
+     * vc9 adds phase 3: pre-warm the live-link cache for every live
+     * server stream so later taps don't pay a cold meta fetch.
      */
     private fun reload() {
         val generation = ++reloadGeneration
@@ -164,14 +259,33 @@ class MainActivity : ComponentActivity() {
                     errorBar.visibility = View.GONE
                 }
             }
+            // Phase 3 (vc9): pre-warm resolved live links in the
+            // background; failures just leave the cache cold.
+            prewarmLiveLinks(loaded)
             // Thumbnails last, one row at a time; they never gate the list.
             loadThumbs(loaded, nowMillis, generation)
         }
     }
 
-    /** Put a stream list on screen: rows, preview caption, live preview. */
+    /**
+     * Resolve every live server stream's meta JSON into the shared
+     * cache. This is the Powderkeg fix's front half: when Sean taps
+     * the Nest camera, its playlist URL is already resolved and the
+     * player goes straight to the (slow) segment chain instead of
+     * spending a meta round-trip first. No players are created here.
+     */
+    private fun prewarmLiveLinks(list: List<CamStream>) {
+        for (stream in list) {
+            val metaUrl = stream.metaUrl ?: continue
+            if (stream.isStillPhoto) continue
+            LiveLinkLoader.fetchMeta(metaUrl)
+        }
+    }
+
+    /** Put a stream list on screen: rows, hero, settings, live preview. */
     private fun renderList(list: List<CamStream>) {
         streams = list
+        favouriteIds = StreamPrefs.favouriteIds(this)
         val active = Streams.resolveActive(list, StreamPrefs.activeId(this))
         activeId = active?.id
         if (active != null && StreamPrefs.activeId(this) != active.id) {
@@ -181,21 +295,120 @@ class MainActivity : ComponentActivity() {
             activeSnap = null
             activeSnapStreamId = active?.id
         }
+        headerCount.text = "${list.size} cams"
+        renderRows()
+        settingsSelected.text = active?.name ?: "No camera selected"
         thumbs[active?.id]?.let { preview.setImageBitmap(it) }
         updatePreviewLabel(active)
-        val newAdapter = StreamAdapter()
-        adapter = newAdapter
-        listView.adapter = newAdapter
         FernieCamWidgetProvider.requestUpdate(this)
         if (active != null) startPreviewPlayback(active) else stopPreviewPlayback()
+    }
+
+    /** Rebuild the Cams and Favourites row lists from current state. */
+    private fun renderRows() {
+        camsContainer.removeAllViews()
+        for (group in CamAreas.group(streams)) {
+            camsContainer.addView(groupHeader(group))
+            for (stream in group.streams) camsContainer.addView(buildRow(stream))
+        }
+        val favourites = Favourites.filter(streams, favouriteIds)
+        favouritesEmpty.visibility = if (favourites.isEmpty()) View.VISIBLE else View.GONE
+        favouritesContainer.removeAllViews()
+        for (group in CamAreas.group(favourites)) {
+            favouritesContainer.addView(groupHeader(group))
+            for (stream in group.streams) favouritesContainer.addView(buildRow(stream))
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun groupHeader(group: CamAreas.Group): View {
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(14), dp(16), dp(14), dp(4))
+        }
+        val title = TextView(this).apply {
+            text = group.title
+            setTextColor(getColor(R.color.pc_pine))
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+        }
+        val count = TextView(this).apply {
+            text = "  ${group.streams.size}"
+            setTextColor(getColor(R.color.pc_slate))
+            textSize = 13f
+        }
+        header.addView(title)
+        header.addView(count)
+        return header
+    }
+
+    private fun buildRow(stream: CamStream): View {
+        val view = layoutInflater.inflate(R.layout.item_stream, camsContainer, false)
+        val thumb = view.findViewById<ImageView>(R.id.row_thumb)
+        val name = view.findViewById<TextView>(R.id.row_name)
+        val sub = view.findViewById<TextView>(R.id.row_sub)
+        val live = view.findViewById<TextView>(R.id.row_live)
+        val check = view.findViewById<TextView>(R.id.row_check)
+        val fav = view.findViewById<TextView>(R.id.row_fav)
+        val remove = view.findViewById<TextView>(R.id.row_remove)
+
+        thumbs[stream.id]?.let { thumb.setImageBitmap(it) }
+        name.text = stream.name
+        sub.text = when {
+            stream.id == activeId -> "Showing on widget & wallpaper"
+            stream.removable -> "Added by you"
+            stream.isStillPhoto -> "Still photo — updates periodically"
+            else -> "Live stream"
+        }
+        if (stream.isStillPhoto) {
+            live.text = "📷 STILL PHOTO"
+            live.setBackgroundResource(R.drawable.badge_still)
+            live.setTextColor(getColor(R.color.pc_slate_dark))
+        } else {
+            live.text = "● LIVE"
+            live.setBackgroundResource(R.drawable.badge_live)
+            live.setTextColor(getColor(R.color.pc_live_red))
+        }
+        view.setBackgroundColor(
+            if (stream.id == activeId) getColor(R.color.pc_pine_tint) else 0xFFFFFFFF.toInt()
+        )
+        check.visibility = if (stream.id == activeId) View.VISIBLE else View.INVISIBLE
+        val isFav = stream.id in favouriteIds
+        fav.text = if (isFav) "★" else "☆"
+        fav.setTextColor(
+            if (isFav) getColor(R.color.pc_star) else getColor(R.color.pc_slate)
+        )
+        live.setOnClickListener { playOrOpen(stream) }
+        fav.setOnClickListener { toggleFavourite(stream) }
+        remove.visibility = if (stream.removable) View.VISIBLE else View.GONE
+        remove.setOnClickListener { removeStream(stream) }
+        view.setOnClickListener { selectStream(stream) }
+        return view
     }
 
     private var activeSnapStreamId: String? = null
 
     private fun updatePreviewLabel(active: CamStream?) {
+        heroName.text = active?.name ?: ""
+        when {
+            active == null -> heroBadge.visibility = View.GONE
+            active.isStillPhoto -> {
+                heroBadge.visibility = View.VISIBLE
+                heroBadge.text = "📷 STILL PHOTO"
+                heroBadge.setBackgroundResource(R.drawable.badge_still)
+                heroBadge.setTextColor(getColor(R.color.pc_slate_dark))
+            }
+            else -> {
+                heroBadge.visibility = View.VISIBLE
+                heroBadge.text = "● LIVE"
+                heroBadge.setBackgroundResource(R.drawable.badge_live)
+                heroBadge.setTextColor(getColor(R.color.pc_live_red))
+            }
+        }
         val snap = activeSnap // local copy: the property is mutable, no smart cast
         previewLabel.text = when {
-            active == null -> "No streams yet — add one below."
+            active == null -> "No cameras yet — add one below."
             active.isStillPhoto && snap?.capturedAt != null -> {
                 val at = snap.capturedAt!!
                 "${active.name}\n${SnapshotFetcher.timeText(at)} · " +
@@ -206,9 +419,8 @@ class MainActivity : ComponentActivity() {
                 "${active.name} — still photo, updates periodically (no live video)"
             snap?.capturedAt != null -> {
                 val at = snap.capturedAt!!
-                "${active.name}\n${SnapshotFetcher.timeText(at)} · " +
-                    SnapshotFetcher.ageText(at, Instant.now()) +
-                    " — tap picture for live stream"
+                "${active.name}\nUpdated ${SnapshotFetcher.ageText(at, Instant.now())} · " +
+                    SnapshotFetcher.timeText(at) + " — tap picture for live stream"
             }
             else -> "${active.name} — tap picture for live stream"
         }
@@ -231,7 +443,7 @@ class MainActivity : ComponentActivity() {
                     preview.setImageBitmap(bmp)
                     updatePreviewLabel(activeStream())
                 }
-                adapter?.notifyDataSetChanged()
+                renderRows()
             }
         }
     }
@@ -242,14 +454,15 @@ class MainActivity : ComponentActivity() {
      * Stream the active server stream live in the preview area. The
      * snapshot stays on top while connecting and comes back on any
      * failure — the preview is best-effort and never blocks the picker.
+     * With [bypassCache] the meta is re-read fresh (hero refresh button).
      */
-    private fun startPreviewPlayback(stream: CamStream) {
+    private fun startPreviewPlayback(stream: CamStream, bypassCache: Boolean = false) {
         stopPreviewPlayback()
         if (stream.isStillPhoto) return // stills have no live video to preview
         val metaUrl = stream.metaUrl ?: return // local streams: snapshot only
         val generation = previewGeneration
         executor.execute {
-            val loaded = LiveLinkLoader.fetchMeta(metaUrl)
+            val loaded = LiveLinkLoader.fetchMeta(metaUrl, allowCache = !bypassCache)
             var link = loaded?.info?.link
             if (loaded != null && LiveLinks.shouldResolveFresh(loaded.info, Instant.now())) {
                 val fresh = loaded.info.iframeUrl?.let {
@@ -270,7 +483,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startPreviewHls(url: String, generation: Int) {
-        val exo = ExoPlayer.Builder(this).build()
+        val exo = PlayerFactory.tunedPlayer(this)
         previewExo = exo
         previewPlayer.player = exo
         previewPlayer.visibility = View.VISIBLE
@@ -330,8 +543,16 @@ class MainActivity : ComponentActivity() {
     private fun selectStream(stream: CamStream) {
         StreamPrefs.setActiveId(this, stream.id)
         activeId = stream.id
-        Toast.makeText(this, "Widget now showing: ${stream.name}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+            this, "Widget & wallpaper now showing: ${stream.name}", Toast.LENGTH_SHORT
+        ).show()
         reload()
+    }
+
+    private fun toggleFavourite(stream: CamStream) {
+        favouriteIds = Favourites.toggle(favouriteIds, stream.id)
+        StreamPrefs.saveFavouriteIds(this, favouriteIds)
+        renderRows()
     }
 
     private fun removeStream(stream: CamStream) {
@@ -362,7 +583,7 @@ class MainActivity : ComponentActivity() {
             } catch (e2: Exception) {
                 Toast.makeText(
                     this,
-                    "Open Settings → Wallpaper and choose Fernie Cam",
+                    "Open Settings → Wallpaper and choose Peak Cams",
                     Toast.LENGTH_LONG,
                 ).show()
             }
@@ -387,6 +608,7 @@ class MainActivity : ComponentActivity() {
                 .putExtra(PlayerActivity.EXTRA_NAME, stream.name)
                 .putExtra(PlayerActivity.EXTRA_PAGE_URL, stream.pageUrl)
                 .putExtra(PlayerActivity.EXTRA_META_URL, metaUrl)
+                .putExtra(PlayerActivity.EXTRA_STREAM_ID, stream.id)
             startActivity(intent)
         } else {
             openLive(stream)
@@ -398,43 +620,6 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(stream.pageUrl)))
         } catch (e: Exception) {
             Toast.makeText(this, "Could not open ${stream.pageUrl}", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private inner class StreamAdapter : BaseAdapter() {
-        override fun getCount(): Int = streams.size
-        override fun getItem(position: Int): CamStream = streams[position]
-        override fun getItemId(position: Int): Long = position.toLong()
-
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val view = convertView ?: layoutInflater.inflate(R.layout.item_stream, parent, false)
-            val stream = getItem(position)
-            val thumb = view.findViewById<ImageView>(R.id.row_thumb)
-            val name = view.findViewById<TextView>(R.id.row_name)
-            val sub = view.findViewById<TextView>(R.id.row_sub)
-            val live = view.findViewById<TextView>(R.id.row_live)
-            val remove = view.findViewById<TextView>(R.id.row_remove)
-
-            thumbs[stream.id]?.let { thumb.setImageBitmap(it) }
-            name.text = if (stream.id == activeId) "● ${stream.name}" else stream.name
-            sub.text = when {
-                stream.id == activeId -> "Showing on widget"
-                stream.removable -> "Added by you"
-                stream.isStillPhoto -> "Still photo — updates periodically"
-                else -> "Live stream"
-            }
-            if (stream.isStillPhoto) {
-                live.text = "📷 STILL PHOTO"
-                live.setTextColor(0xFFFFC46B.toInt())
-            } else {
-                live.text = "▶ LIVE"
-                live.setTextColor(0xFF7FD4FF.toInt())
-            }
-            live.setOnClickListener { playOrOpen(stream) }
-            remove.visibility = if (stream.removable) View.VISIBLE else View.GONE
-            remove.setOnClickListener { removeStream(stream) }
-            view.setOnClickListener { selectStream(stream) }
-            return view
         }
     }
 }

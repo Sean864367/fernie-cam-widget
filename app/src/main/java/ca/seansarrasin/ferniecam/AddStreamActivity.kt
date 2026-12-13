@@ -7,7 +7,7 @@ import android.widget.EditText
 import android.widget.Toast
 import java.util.UUID
 
-/** Add a stream: a display name + a URL (snapshot image URL or webpage). */
+/** Add a camera: a display name + a URL (snapshot image URL or webpage). */
 class AddStreamActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -20,7 +20,7 @@ class AddStreamActivity : Activity() {
             val url = urlField.text.toString().trim()
             when {
                 name.isEmpty() ->
-                    Toast.makeText(this, "Give the stream a name first", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Give the camera a name first", Toast.LENGTH_SHORT).show()
                 !Streams.isHttpUrl(url) ->
                     Toast.makeText(this, "URL must start with http:// or https://", Toast.LENGTH_SHORT).show()
                 else -> {
@@ -35,7 +35,7 @@ class AddStreamActivity : Activity() {
                     val existing = StreamPrefs.localStreams(this)
                     StreamPrefs.saveLocalStreams(this, existing + stream)
                     StreamPrefs.setActiveId(this, stream.id)
-                    Toast.makeText(this, "Added — widget now showing: $name", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Added — widget & wallpaper now showing: $name", Toast.LENGTH_SHORT).show()
                     finish()
                 }
             }

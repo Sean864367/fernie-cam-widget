@@ -13,6 +13,7 @@ object StreamPrefs {
     private const val KEY_LOCAL = "local_streams"
     private const val KEY_ACTIVE = "active_id"
     private const val KEY_INDEX = "server_index_json"
+    private const val KEY_FAVOURITES = "favourite_ids"
 
     fun localStreams(context: Context): List<CamStream> =
         Streams.parseLocal(prefs(context).getString(KEY_LOCAL, "") ?: "")
@@ -20,6 +21,16 @@ object StreamPrefs {
     fun saveLocalStreams(context: Context, streams: List<CamStream>) {
         prefs(context).edit()
             .putString(KEY_LOCAL, Streams.serializeLocal(streams.filter { it.removable }))
+            .apply()
+    }
+
+    /** The favourited stream ids (vc9 star toggles). */
+    fun favouriteIds(context: Context): Set<String> =
+        Favourites.parse(prefs(context).getString(KEY_FAVOURITES, null))
+
+    fun saveFavouriteIds(context: Context, ids: Set<String>) {
+        prefs(context).edit()
+            .putString(KEY_FAVOURITES, Favourites.serialize(ids))
             .apply()
     }
 

@@ -171,7 +171,7 @@ class CamWallpaperService : WallpaperService() {
                     }
                     val cx = surfaceW / 2f
                     val cy = surfaceH / 2f
-                    canvas.drawText(drawnStreamName ?: "Fernie Cam", cx, cy, paint)
+                    canvas.drawText(drawnStreamName ?: "Peak Cams", cx, cy, paint)
                     paint.textSize = surfaceW * 0.032f
                     canvas.drawText(
                         "Waiting for first frame…", cx, cy + surfaceW * 0.06f, paint

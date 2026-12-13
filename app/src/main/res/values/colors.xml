@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#0D3B4C</color>
+    <color name="ic_launcher_background">#14532D</color>
+    <!-- vc9 Peak Cams palette: white surfaces, deep pine green, slate. -->
+    <color name="pc_pine">#14532D</color>
+    <color name="pc_pine_tint">#EAF4EE</color>
+    <color name="pc_ink">#16232B</color>
+    <color name="pc_slate">#5B7180</color>
+    <color name="pc_slate_dark">#47606E</color>
+    <color name="pc_live_red">#C0271B</color>
+    <color name="pc_bg">#F7F9F7</color>
+    <color name="pc_error_bg">#FDECEC</color>
+    <color name="pc_error_text">#7A1F1F</color>
+    <color name="pc_star">#E8A33D</color>
 </resources>

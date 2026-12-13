@@ -40,16 +40,16 @@ jobs:
 
       - name: Stage APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "fernie-cam-vc8.apk"
-          ls -la fernie-cam-vc8.apk
+          cp app/build/outputs/apk/release/app-release.apk "peak-cams-vc9.apk"
+          ls -la peak-cams-vc9.apk
 
       - name: Publish prerelease with APK asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="apk-vc8-${{ github.run_id }}"
+          TAG="apk-vc9-${{ github.run_id }}"
           gh release create "$TAG" --prerelease \
-            --title "Fernie Cam vc8 (${{ github.run_id }})" \
-            --notes "Signed release APK, vc8 (versionName 1.7): fixes the empty camera picker. vc7 showed nothing at all — no list, no caption, no error — whenever its first load stalled, because the picker waited for the index plus a snapshot of every camera before drawing anything, and vc7 also parsed the index with a brittle pattern that demanded one exact field order. vc8 renders the saved camera list instantly, then swaps in the fresh list and fills thumbnails in as they arrive; the index is now read by a real JSON parser that tolerates field order and skips a broken entry instead of emptying the list; and if a refresh fails you get a plain 'Couldn't refresh the camera list' message with a Retry button instead of a silent blank screen. The vc7 still-photo labelling is unchanged: the six still cameras keep their STILL PHOTO badge, the five video streams keep LIVE and the fullscreen player, and the back-navigation exit confirmation, widget and live wallpaper are unchanged. Sideload on the Pixel: download fernie-cam-vc8.apk, open it, allow install when prompted." \
-            fernie-cam-vc8.apk
+            --title "Peak Cams vc9 (${{ github.run_id }})" \
+            --notes "Signed release APK, vc9 (versionName 1.8) — the app is renamed Peak Cams (it covers Fernie, Crowsnest Pass and Lethbridge now; same app, installs over vc8). New light design from the approved Stitch preview: 'Peak Cams' header with camera count, live hero with LIVE / STILL PHOTO badge and refresh + fullscreen buttons, cameras grouped by area (Fernie 6, Crowsnest Pass 3, Lethbridge 2), and a bottom bar with Cams / Favourites / Settings. Favourites are real: tap the star on any camera and it pins to the Favourites tab. Settings shows the camera on your widget & wallpaper, the app version, and buttons to open that camera's source page, set the wallpaper, or add a camera. Pass Powderkeg opens much faster: the app pre-resolves every camera's live link when it opens, playback now starts after about one segment instead of a full buffer, and the last snapshot stays on screen until the video actually renders — no more black wait. Still-photo cameras keep their honest STILL PHOTO labelling, the selected camera still drives the widget and live wallpaper, back on the Cams tab asks 'Leave Peak Cams?', and custom cameras still work as before. Sideload on the Pixel: download peak-cams-vc9.apk, open it, allow install when prompted." \
+            peak-cams-vc9.apk
           echo "Published $TAG"

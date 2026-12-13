@@ -513,6 +513,45 @@ bytes, matching the release asset. Prerelease tag
 confirmation completes when Sean installs vc8 — same sandbox
 emulator limitation as vc1–vc7.
 
+## vc9 (1.8) — "Peak Cams" redesign + Powderkeg fast-start (Dec 12, 2026)
+Sean renamed the app **Peak Cams** (it covers Fernie + Crowsnest Pass +
+Lethbridge now) and approved the Stitch redesign previews the same
+night (Stitch project 13648096599840990553). Full spec + edge-case
+matrix: `build-logs/SPEC-UPDATE-vc9.md`. Design is implemented against
+the real 11 cameras only — Stitch's invented names, elevations and
+weather figures were dropped (no weather chips: no real weather
+source; no elevation chip: no cam carries a verified elevation).
+- Light theme (white, deep pine green, slate). Main screen: "Peak
+  Cams" header + cam count; hero = selected cam live over its
+  snapshot poster, LIVE (red) / STILL PHOTO (slate) badge overlay,
+  refresh + fullscreen buttons, name overlay, "Updated …" caption.
+- Cameras grouped by area via the pure, tested `CamAreas` (Fernie 6,
+  Crowsnest Pass 3, Lethbridge 2, then "Your cameras" for local
+  streams, "More cameras" for unknown ids — never dropped). Selected
+  row is checkmarked and tinted; selection still drives the widget +
+  wallpaper.
+- Bottom nav Cams / Favourites / Settings, all real: favourites are a
+  persisted id set (`Favourites` + StreamPrefs) with a star toggle on
+  every row and an explanatory empty state; Settings shows the
+  selected camera, the app version, and working buttons (open the
+  selected cam's source page, set wallpaper, add a camera).
+- **Powderkeg fix**: Nest/dropcam answers each request in ~1.5–2.5 s,
+  so the cold chain (meta → playlist → chunklist → segments) took
+  5–10 s. vc9 (a) pre-warms a process-wide `LiveLinkCache` (TTL
+  10 min) with every live stream's resolved meta when the app opens —
+  the player's error-recovery refetch bypasses it; (b) builds both
+  ExoPlayers via `PlayerFactory` with `PlaybackTuning` buffers
+  (playback starts at 500 ms ≈ 1 segment instead of the 2 500 ms
+  default); (c) holds the snapshot as a poster in the hero (as
+  before) AND in PlayerActivity (new, from the on-disk snapshot
+  cache) until the first frame renders — never a black wait.
+- Rename is display-only: applicationId unchanged, so vc9 installs
+  over vc8. Back rule extended: back on a non-Cams tab returns to
+  Cams; back on Cams asks "Leave Peak Cams?" and Leave exits.
+- New pure logic + tests: CamAreas (6 tests), Favourites (6),
+  LiveLinkCache (5), PlaybackTuning (2) — suite grows 45 → 64 tests.
+Verification: PENDING — filled in after the CI release run.
+
 ## Signing
 Fresh release keystore generated for this app only, stored at
 `build-logs/ci-keystore/fernie-cam-release.jks` (chmod 600, gitignored) with its

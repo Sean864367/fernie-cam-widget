@@ -3,49 +3,67 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#10222B"
+    android:background="#FFFFFF"
     android:padding="16dp">
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:textColor="#FFFFFF"
-        android:textSize="18sp"
+        android:textColor="@color/pc_pine"
+        android:textSize="20sp"
         android:textStyle="bold"
-        android:text="Add a stream" />
+        android:text="Add a camera" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:textColor="@color/pc_ink"
+        android:textSize="13sp"
+        android:text="Camera name" />
 
     <EditText
         android:id="@+id/add_name"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:hint="Name (e.g. Lake Louise Cam)"
-        android:textColor="#FFFFFF"
-        android:textColorHint="#7E97A3"
+        android:layout_marginTop="4dp"
+        android:hint="e.g. Lake Louise Cam"
+        android:textColor="@color/pc_ink"
+        android:textColorHint="#8AA0AC"
         android:inputType="text" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:textColor="@color/pc_ink"
+        android:textSize="13sp"
+        android:text="Stream URL" />
 
     <EditText
         android:id="@+id/add_url"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:hint="Stream or page URL (https://…)"
-        android:textColor="#FFFFFF"
-        android:textColorHint="#7E97A3"
+        android:layout_marginTop="4dp"
+        android:hint="https://…"
+        android:textColor="@color/pc_ink"
+        android:textColorHint="#8AA0AC"
         android:inputType="textUri" />
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
-        android:textColor="#9FB8C4"
+        android:textColor="@color/pc_slate"
         android:textSize="12sp"
-        android:text="Tip: a snapshot image URL (ending in .jpg) gives a live frame on the widget right away. A webpage URL is added as a tap-through stream — its frame appears once the stream is also added to the server-side list." />
+        android:text="Tip: a snapshot image URL (ending in .jpg) gives a live frame on the widget right away. A webpage URL is added as a tap-through camera — its frame appears once the camera is also added to the server-side list." />
 
     <Button
         android:id="@+id/add_save"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="18dp"
-        android:text="Save stream" />
+        android:layout_marginTop="20dp"
+        android:background="@drawable/btn_pine"
+        android:textColor="#FFFFFF"
+        android:text="Add camera" />
 </LinearLayout>

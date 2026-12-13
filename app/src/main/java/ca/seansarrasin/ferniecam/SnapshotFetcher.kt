@@ -59,7 +59,7 @@ object SnapshotFetcher {
             conn = URL(url).openConnection() as HttpURLConnection
             conn.connectTimeout = 15_000
             conn.readTimeout = 15_000
-            conn.setRequestProperty("User-Agent", "FernieCamWidget/1.0 (Android)")
+            conn.setRequestProperty("User-Agent", "PeakCams/1.8 (Android)")
             if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
             conn.inputStream.use { it.readBytes() }
         } catch (e: Exception) {

@@ -103,3 +103,48 @@ object LiveLinks {
     fun chooseLink(published: LiveLink?, freshPlaylistUrl: String?): LiveLink? =
         if (freshPlaylistUrl != null) LiveLink(Kind.HLS, freshPlaylistUrl) else published
 }
+
+/**
+ * In-process cache of resolved stream meta (vc9 Powderkeg fix).
+ *
+ * Resolving a stream's meta JSON is one network round-trip, and for
+ * the Nest camera every downstream request is slow — so MainActivity
+ * pre-warms this cache for every live server stream when the app
+ * opens, and the hero preview and PlayerActivity then reuse the
+ * resolved link instead of refetching cold on every tap. Entries live
+ * [TTL_SECONDS]; the Angelcam staleness rule still applies on top of
+ * a cache hit (callers run shouldResolveFresh as before), and the
+ * player's error-recovery refetch bypasses the cache explicitly.
+ * Pure logic (no Android APIs); JVM-unit-tested.
+ */
+class LiveLinkCache {
+
+    private data class Entry(val info: LiveLinks.MetaInfo, val storedAt: Instant)
+
+    private val entries = HashMap<String, Entry>()
+
+    @Synchronized
+    fun put(metaUrl: String, info: LiveLinks.MetaInfo, now: Instant) {
+        entries[metaUrl] = Entry(info, now)
+    }
+
+    /** The cached meta, or null when absent or at/past the TTL. */
+    @Synchronized
+    fun get(metaUrl: String, now: Instant): LiveLinks.MetaInfo? {
+        val entry = entries[metaUrl] ?: return null
+        if (Duration.between(entry.storedAt, now).seconds >= TTL_SECONDS) {
+            entries.remove(metaUrl)
+            return null
+        }
+        return entry.info
+    }
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+
+    companion object {
+        const val TTL_SECONDS = 600L
+    }
+}

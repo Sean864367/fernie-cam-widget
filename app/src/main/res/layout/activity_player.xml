@@ -5,6 +5,15 @@
     android:layout_height="match_parent"
     android:background="#000000">
 
+    <!-- vc9: snapshot poster — shown until the first video frame
+         renders, so a slow stream (Nest) never opens to a black wait. -->
+    <ImageView
+        android:id="@+id/player_poster"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitCenter"
+        android:contentDescription="Latest snapshot of this camera" />
+
     <androidx.media3.ui.PlayerView
         android:id="@+id/player_view"
         android:layout_width="match_parent"
@@ -39,6 +48,16 @@
             android:layout_weight="1"
             android:textColor="#FFFFFF"
             android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/player_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/badge_live"
+            android:text="● LIVE"
+            android:textColor="@color/pc_live_red"
+            android:textSize="11sp"
+            android:textStyle="bold" />
 
         <TextView
             android:id="@+id/player_close"
