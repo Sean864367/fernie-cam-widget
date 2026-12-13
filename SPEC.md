@@ -612,7 +612,20 @@ Verification: local pure harness 66 run, 65 pass — the one failure
 is the pre-existing sandbox-tzdata `labelFormats_inFernieZone`
 (passed on CI in vc8/vc9; untouched here). PlayerFactory.kt +
 PlaybackTuning.kt compile clean against android.jar + media3 jars.
-CI + shipped-APK inspection recorded below after the release run.
+CI release run 49075692523 green — `gradle testDebugUnitTest
+assembleRelease` BUILD SUCCESSFUL, `gh run watch` exit 0 (66 tests
+on CI incl. the 2 new regression tests). Published APK inspected
+locally: `aapt dump badging` → `ca.seansarrasin.ferniecam`
+**versionCode='10' versionName='1.8.1'**, application-label
+**'Peak Cams'**; `apksigner verify` exit 0, signer SHA-256
+`d9e31a194760a8b445bc3dd3abdf7c224d77f8a02756a9ad59f408a3fda3f36f`
+— identical to vc5–vc9, so vc10 installs as an update over vc9.
+APK 4,406,560 bytes, matching the release asset. Prerelease tag
+`apk-vc10-49075692523`, asset `peak-cams-vc10.apk`. Remaining
+unprovable-from-the-sandbox item: the on-device launch itself —
+Sean's install of vc10 is the final confirmation (same emulator
+limitation as vc1–vc9; the defect mechanism itself is proven by
+the JVM repro + negative control above, not inferred).
 
 ## Signing
 Fresh release keystore generated for this app only, stored at
