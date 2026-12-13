@@ -550,7 +550,32 @@ source; no elevation chip: no cam carries a verified elevation).
   Cams; back on Cams asks "Leave Peak Cams?" and Leave exits.
 - New pure logic + tests: CamAreas (6 tests), Favourites (6),
   LiveLinkCache (5), PlaybackTuning (2) — suite grows 45 → 64 tests.
-Verification: PENDING — filled in after the CI release run.
+Verification (Dec 12, 2026): local Gradle is impossible in the
+sandbox (the daemon's loopback channel is blocked by the egress
+layer — "The first result from the daemon was empty"), so the pure
+suite was also run locally via a kotlinc + JUnit harness: 64 run,
+63 pass; the single failure is the pre-existing
+`labelFormats_inFernieZone` tzdata assertion (this sandbox JDK's
+tzdata puts Edmonton at UTC-7 on Dec 4, 2026; CI's Temurin tzdata
+says UTC-6, and the same test passed in the vc8 CI run — untouched
+by vc9). All 19 new vc9 tests pass locally. The full Android source
+set also compiled locally with kotlinc against android.jar + the
+real Media3/AndroidX jars (stub R), and aapt2 compiled all
+resources (only the expected Media3 PlayerView library-attribute
+notes in the bare link, which AGP resolves in the real build).
+CI release run 49074641187 green — `gradle testDebugUnitTest
+assembleRelease` **BUILD SUCCESSFUL in 44 s** (the test task fails
+the build on any failure; 64/64 on CI's tzdata). Published APK
+inspected locally: `aapt dump badging` →
+`ca.seansarrasin.ferniecam` **versionCode='9' versionName='1.8'**,
+application-label **'Peak Cams'**; `apksigner verify` → signer
+SHA-256 `d9e31a194760a8b445bc3dd3abdf7c224d77f8a02756a9ad59f408a3fda3f36f`
+— identical to vc5–vc8, so vc9 installs as an update. APK 4,406,524
+bytes, matching the release asset. Prerelease tag
+`apk-vc9-49074641187`, asset `peak-cams-vc9.apk`. On-device
+confirmation (grouped tabs, favourites, Powderkeg start time)
+completes when Sean installs vc9 — same sandbox emulator
+limitation as vc1–vc8.
 
 ## Signing
 Fresh release keystore generated for this app only, stored at
