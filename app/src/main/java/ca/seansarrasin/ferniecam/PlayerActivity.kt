@@ -1,6 +1,6 @@
 package ca.seansarrasin.ferniecam
 
-import android.app.Activity
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -14,11 +14,22 @@ import android.view.WindowInsetsController
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import androidx.mediarouter.app.MediaRouteButton
+import androidx.media3.cast.MediaRouteButtonFactory
+import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import androidx.media3.ui.PlayerView
+import com.google.common.util.concurrent.FutureCallback
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import java.time.Instant
 import java.util.concurrent.Executors
 import kotlin.math.abs
@@ -50,14 +61,32 @@ import kotlin.math.abs
  * and holds the camera's latest snapshot as a poster until the first
  * frame renders — the Nest/Powderkeg chain is slow enough that the
  * wait used to be a black screen.
+ *
+ * vc11 (Chromecast): playback now runs through the shared
+ * [PlaybackService]'s CastPlayer (Jetpack Media3 Cast, per the Google
+ * media3-cast skill) driven by a MediaController. The cast button in
+ * the chrome opens the standard route chooser; picking a Chromecast
+ * hands the feed's direct URL to the TV, which streams it itself —
+ * the phone only hands off. HLS feeds cast as live video; the MJPEG
+ * camera cannot be played by the Default Media Receiver, so while
+ * casting it the TV shows the camera's latest snapshot photo,
+ * refreshed every [CastMedia.PHOTO_REFRESH_MS] (see CastMedia).
+ * Opening a different camera while casting loads that camera's feed
+ * on the TV instead. Leaving this screen stops local playback as
+ * before, but a cast in progress keeps playing on the TV (the media
+ * notification / cast button can stop it). This activity extends
+ * FragmentActivity and uses an AppCompat-descendant theme because
+ * the MediaRouteButton dialog requires both.
  */
-class PlayerActivity : Activity() {
+@OptIn(UnstableApi::class)
+class PlayerActivity : FragmentActivity() {
 
     companion object {
         const val EXTRA_NAME = "ca.seansarrasin.ferniecam.extra.NAME"
         const val EXTRA_PAGE_URL = "ca.seansarrasin.ferniecam.extra.PAGE_URL"
         const val EXTRA_META_URL = "ca.seansarrasin.ferniecam.extra.META_URL"
         const val EXTRA_STREAM_ID = "ca.seansarrasin.ferniecam.extra.STREAM_ID"
+        const val EXTRA_IMAGE_URL = "ca.seansarrasin.ferniecam.extra.IMAGE_URL"
         private const val CHROME_HIDE_DELAY_MS = 3_000L
     }
 
@@ -72,10 +101,15 @@ class PlayerActivity : Activity() {
     private lateinit var errorPanel: View
 
     private var streamName = "Live stream"
+    private var streamId = ""
     private var pageUrl = ""
     private var metaUrl: String? = null
+    private var imageUrl: String? = null
 
-    private var player: ExoPlayer? = null
+    private var controller: MediaController? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var playbackRemote = false
+
     private var mjpeg: MjpegStreamer? = null
     private var currentLink: LiveLinks.LiveLink? = null
     private var metaInfo: LiveLinks.MetaInfo? = null
@@ -84,11 +118,56 @@ class PlayerActivity : Activity() {
     private var gaveUp = false
     private var chromeVisible = false
 
+    /** The un-busted snapshot URL currently shown on the TV, if any. */
+    private var photoUrlBase: String? = null
+
     private var tapDownAt = 0L
     private var tapDownX = 0f
     private var tapDownY = 0f
 
     private val hideChromeRunnable = Runnable { setChromeVisible(false) }
+
+    /** Periodically reloads the cast photo item with a fresh URL. */
+    private val photoRefreshRunnable = object : Runnable {
+        override fun run() {
+            val c = controller
+            val base = photoUrlBase
+            if (c == null || base == null || !playbackRemote || gaveUp || isFinishing) return
+            val item = MediaItem.Builder()
+                .setUri(CastMedia.refreshedUrl(base, System.currentTimeMillis()))
+                .setMediaId(CastMedia.photoMediaId(streamId))
+                .setMimeType(CastMedia.PHOTO_MIME_TYPE)
+                .build()
+            c.setMediaItem(item)
+            c.prepare()
+            c.playWhenReady = true
+            chromeHandler.postDelayed(this, CastMedia.PHOTO_REFRESH_MS)
+        }
+    }
+
+    private val controllerListener = object : Player.Listener {
+        override fun onRenderedFirstFrame() {
+            // Remote playback renders on the TV, not here — the poster
+            // stays up on the phone as the "now casting" backdrop.
+            if (!playbackRemote) hidePoster()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            onPlaybackFailed()
+        }
+
+        override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) {
+            // Media3 Cast skill rule: rebind the PlayerView when the
+            // playback location shifts, or the surface can freeze.
+            playerView.player = null
+            playerView.player = controller
+            val remote = deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
+            if (remote != playbackRemote) {
+                playbackRemote = remote
+                applyPlayback()
+            }
+        }
+    }
 
     /**
      * Tap detector layered over the video views: a quick, small touch
@@ -121,18 +200,80 @@ class PlayerActivity : Activity() {
         statusText = findViewById(R.id.player_status)
         errorPanel = findViewById(R.id.player_error)
         streamName = intent.getStringExtra(EXTRA_NAME) ?: "Live stream"
+        streamId = intent.getStringExtra(EXTRA_STREAM_ID) ?: ""
         pageUrl = intent.getStringExtra(EXTRA_PAGE_URL) ?: ""
         metaUrl = intent.getStringExtra(EXTRA_META_URL)
+        imageUrl = intent.getStringExtra(EXTRA_IMAGE_URL)
         findViewById<TextView>(R.id.player_title).text = streamName
         findViewById<View>(R.id.player_close).setOnClickListener { finish() }
         findViewById<Button>(R.id.player_error_retry).setOnClickListener { retryFromError() }
         findViewById<Button>(R.id.player_error_open_page).setOnClickListener { openStreamPage() }
+        val castButton = findViewById<MediaRouteButton>(R.id.player_cast_button)
+        val setUpFuture = MediaRouteButtonFactory.setUpMediaRouteButton(this, castButton)
+        Futures.addCallback(
+            setUpFuture,
+            object : FutureCallback<Void> {
+                override fun onSuccess(result: Void?) = Unit
+                override fun onFailure(t: Throwable) {
+                    // No Cast framework available (e.g. no Play
+                    // services): the button simply stays inert and
+                    // local playback is unaffected.
+                    castButton.visibility = View.GONE
+                }
+            },
+            ContextCompat.getMainExecutor(this),
+        )
         playerView.setOnTouchListener(videoTapListener)
         mjpegView.setOnTouchListener(videoTapListener)
+        posterView.setOnTouchListener(videoTapListener)
         chrome.visibility = View.GONE
         enterFullscreen()
         loadPoster()
         loadLinkAndPlay()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+        val future = MediaController.Builder(this, token).buildAsync()
+        controllerFuture = future
+        Futures.addCallback(
+            future,
+            object : FutureCallback<MediaController> {
+                override fun onSuccess(result: MediaController) {
+                    controller = result
+                    playbackRemote =
+                        result.deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
+                    result.addListener(controllerListener)
+                    playerView.player = result
+                    // A link resolved before the controller connected
+                    // is applied now; a cast already playing THIS
+                    // camera (same media id) is left untouched.
+                    applyPlayback()
+                }
+
+                override fun onFailure(t: Throwable) {
+                    showErrorPanel()
+                }
+            },
+            ContextCompat.getMainExecutor(this),
+        )
+    }
+
+    override fun onStop() {
+        // Leaving the player stops local playback exactly as vc3–vc10
+        // did; a cast in progress belongs to the TV now and keeps
+        // playing in PlaybackService.
+        if (!playbackRemote) {
+            controller?.stop()
+            controller?.clearMediaItems()
+        }
+        controller?.removeListener(controllerListener)
+        controller = null
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        if (::playerView.isInitialized) playerView.player = null
+        super.onStop()
     }
 
     /**
@@ -142,7 +283,7 @@ class PlayerActivity : Activity() {
      * hides the moment the first real frame renders.
      */
     private fun loadPoster() {
-        val streamId = intent.getStringExtra(EXTRA_STREAM_ID) ?: return
+        if (streamId.isEmpty()) return
         executor.execute {
             val snap = SnapshotFetcher.loadCache(filesDir, streamId) ?: return@execute
             val bmp = FernieCamWidgetProvider.decodeDownscaled(snap.imageBytes)
@@ -160,21 +301,23 @@ class PlayerActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (!chromeVisible) enterFullscreen()
-        // After a pause (which stops playback), resume from the live edge.
-        val link = currentLink
-        if (link != null && !gaveUp && player == null && mjpeg == null) {
-            startPlayback(link)
-        }
+        // After a pause (which stops local playback), resume applying
+        // the current link: HLS replays through the controller, the
+        // MJPEG streamer restarts. A cast is not interrupted.
+        if (!gaveUp && currentLink != null) applyPlayback()
     }
 
     override fun onPause() {
         super.onPause()
-        releasePlayback()
+        if (!playbackRemote) {
+            controller?.pause()
+            stopMjpeg()
+        }
     }
 
     override fun onDestroy() {
-        chromeHandler.removeCallbacks(hideChromeRunnable)
-        releasePlayback()
+        chromeHandler.removeCallbacksAndMessages(null)
+        stopMjpeg()
         super.onDestroy()
     }
 
@@ -259,38 +402,118 @@ class PlayerActivity : Activity() {
 
     private fun startPlayback(link: LiveLinks.LiveLink) {
         currentLink = link
+        applyPlayback()
+    }
+
+    /**
+     * Route the current link to wherever playback belongs right now:
+     * the shared CastPlayer (phone or TV) for HLS, the local MJPEG
+     * streamer on the phone, or — while casting the MJPEG camera —
+     * its snapshot photo on the TV. Re-run whenever the link changes
+     * or the playback location (local/remote) flips.
+     */
+    private fun applyPlayback() {
+        val link = currentLink ?: return
+        if (gaveUp || isFinishing) return
         when (link.kind) {
-            LiveLinks.Kind.HLS -> startHls(link.url)
-            LiveLinks.Kind.MJPEG -> startMjpeg(link.url)
+            LiveLinks.Kind.HLS -> applyHls(link.url)
+            LiveLinks.Kind.MJPEG -> applyMjpeg(link.url)
         }
     }
 
-    private fun startHls(url: String) {
-        showStatus(null)
-        playerView.visibility = View.VISIBLE
+    private fun applyHls(url: String) {
+        stopPhotoRefresh()
+        photoUrlBase = null
+        stopMjpeg()
         mjpegView.visibility = View.GONE
-        val exo = PlayerFactory.tunedPlayer(this)
-        player = exo
-        playerView.player = exo
-        playerView.keepScreenOn = true
-        exo.addListener(object : Player.Listener {
-            override fun onRenderedFirstFrame() {
-                hidePoster()
-            }
+        if (playbackRemote) {
+            // The video renders on the TV; the phone keeps the poster
+            // up as the casting backdrop.
+            playerView.visibility = View.GONE
+            posterView.visibility = View.VISIBLE
+            showStatus("Casting to TV — $streamName")
+        } else {
+            playerView.visibility = View.VISIBLE
+            showStatus(null)
+        }
+        val c = controller ?: return // applied when the controller connects
+        val wantId = CastMedia.videoMediaId(streamId)
+        if (c.mediaItemCount == 0 || c.currentMediaItem?.mediaId != wantId) {
+            val item = MediaItem.Builder()
+                .setUri(url)
+                .setMediaId(wantId)
+                .setMimeType(MimeTypes.APPLICATION_M3U8)
+                .build()
+            c.setMediaItem(item)
+            c.prepare()
+        }
+        c.playWhenReady = true
+    }
 
-            override fun onPlayerError(error: PlaybackException) {
-                onPlaybackFailed()
+    private fun applyMjpeg(url: String) {
+        if (!playbackRemote) {
+            stopPhotoRefresh()
+            photoUrlBase = null
+            controller?.let {
+                if (it.mediaItemCount > 0) {
+                    it.stop()
+                    it.clearMediaItems()
+                }
             }
-        })
-        exo.setMediaItem(MediaItem.fromUri(url))
-        exo.prepare()
-        exo.playWhenReady = true
+            playerView.visibility = View.GONE
+            mjpegView.visibility = View.VISIBLE
+            if (mjpeg == null) startMjpeg(url)
+            return
+        }
+        // Casting: the Default Media Receiver cannot play MJPEG, so
+        // the TV gets this camera's latest snapshot as a photo,
+        // refreshed on a timer (CastMedia).
+        stopMjpeg()
+        mjpegView.visibility = View.GONE
+        playerView.visibility = View.GONE
+        posterView.visibility = View.VISIBLE
+        showStatus("Casting to TV — $streamName (photo, updates every minute)")
+        val plan = CastMedia.plan(
+            LiveLinks.LiveLink(LiveLinks.Kind.MJPEG, url),
+            isStillPhoto = false,
+            imageUrl = imageUrl,
+        )
+        val c = controller ?: return
+        if (plan is CastMedia.Plan.Photo) {
+            setPhotoItem(c, plan.url)
+            startPhotoRefresh()
+        }
+    }
+
+    private fun setPhotoItem(c: MediaController, url: String) {
+        val wantId = CastMedia.photoMediaId(streamId)
+        if (c.mediaItemCount > 0 && c.currentMediaItem?.mediaId == wantId &&
+            photoUrlBase == url
+        ) {
+            return // this photo is already on the TV
+        }
+        photoUrlBase = url
+        val item = MediaItem.Builder()
+            .setUri(url)
+            .setMediaId(wantId)
+            .setMimeType(CastMedia.PHOTO_MIME_TYPE)
+            .build()
+        c.setMediaItem(item)
+        c.prepare()
+        c.playWhenReady = true
+    }
+
+    private fun startPhotoRefresh() {
+        stopPhotoRefresh()
+        chromeHandler.postDelayed(photoRefreshRunnable, CastMedia.PHOTO_REFRESH_MS)
+    }
+
+    private fun stopPhotoRefresh() {
+        chromeHandler.removeCallbacks(photoRefreshRunnable)
     }
 
     private fun startMjpeg(url: String) {
         showStatus("Loading live stream…")
-        mjpegView.visibility = View.VISIBLE
-        playerView.visibility = View.GONE
         mjpegView.keepScreenOn = true
         val streamer = MjpegStreamer(
             url = url,
@@ -309,6 +532,11 @@ class PlayerActivity : Activity() {
         )
         mjpeg = streamer
         streamer.start()
+    }
+
+    private fun stopMjpeg() {
+        mjpeg?.stop()
+        mjpeg = null
     }
 
     /**
@@ -387,11 +615,11 @@ class PlayerActivity : Activity() {
     }
 
     private fun releasePlayback() {
-        player?.release()
-        player = null
-        if (::playerView.isInitialized) playerView.player = null
-        mjpeg?.stop()
-        mjpeg = null
+        stopPhotoRefresh()
+        photoUrlBase = null
+        controller?.stop()
+        controller?.clearMediaItems()
+        stopMjpeg()
     }
 
     private fun showStatus(text: String?) {

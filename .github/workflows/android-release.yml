@@ -40,16 +40,16 @@ jobs:
 
       - name: Stage APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "peak-cams-vc10.apk"
-          ls -la peak-cams-vc10.apk
+          cp app/build/outputs/apk/release/app-release.apk "peak-cams-vc11.apk"
+          ls -la peak-cams-vc11.apk
 
       - name: Publish prerelease with APK asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="apk-vc10-${{ github.run_id }}"
+          TAG="apk-vc11-${{ github.run_id }}"
           gh release create "$TAG" --prerelease \
-            --title "Peak Cams vc10 (${{ github.run_id }})" \
-            --notes "Signed release APK, vc10 (versionName 1.8.1) — emergency fix: vc9 crashed on open. vc9's new fast-start player tuning handed the media player buffer values in an order it rejects (minimum buffer smaller than the after-rebuffer buffer), so the app died the moment it built its first player. vc10 corrects the values (fast start kept: playback still begins after about one segment), adds a safety net that falls back to stock buffering if tuned-player setup ever fails, and adds a regression test that runs the player library's own check so this cannot ship again. Everything else is vc9 unchanged: Peak Cams name and light design, cameras grouped Fernie 6 / Crowsnest Pass 3 / Lethbridge 2, Favourites and Settings tabs, still-photo labelling, same app installing over vc9. Sideload on the Pixel: download peak-cams-vc10.apk, open it, allow install when prompted." \
-            peak-cams-vc10.apk
+            --title "Peak Cams vc11 (${{ github.run_id }})" \
+            --notes "Signed release APK, vc11 (versionName 1.9) — NEW: Chromecast. The live player gains a cast button (tap the picture to show the controls, then the cast icon): pick your Chromecast and the TV streams the camera feed itself — the phone just hands it off, and a cast keeps playing on the TV after you close the player. Fernie Fox, Pass Powderkeg, Lethbridge Water Tower and Whoop-Up Drive cast as live video. Fernie Golf Club is an MJPEG feed, which Chromecast's standard receiver cannot play, so while casting it the TV shows the camera's latest photo, refreshed every minute (the phone still shows the real live stream when not casting). Opening a different camera while casting switches the TV to that camera. Built on Jetpack Media3 Cast (all Media3 modules move from 1.4.1 to 1.9.0); playback now runs through a shared playback service, otherwise the app is vc10 unchanged — same cameras, groups, Favourites and Settings, installing over vc10. Sideload on the Pixel: download peak-cams-vc11.apk, open it, allow install when prompted." \
+            peak-cams-vc11.apk
           echo "Published $TAG"

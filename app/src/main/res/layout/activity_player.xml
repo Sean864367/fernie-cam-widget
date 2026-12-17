@@ -59,6 +59,18 @@
             android:textSize="11sp"
             android:textStyle="bold" />
 
+        <!-- vc11: Chromecast button (Media3 Cast). Set up in
+             PlayerActivity via MediaRouteButtonFactory; tapping opens
+             the standard route chooser, tapping while casting offers
+             disconnect. -->
+        <androidx.mediarouter.app.MediaRouteButton
+            android:id="@+id/player_cast_button"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="10dp"
+            app:mediaRouteButtonTint="#FFFFFF"
+            android:contentDescription="Cast to a TV" />
+
         <TextView
             android:id="@+id/player_close"
             android:layout_width="wrap_content"

@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- vc11: PlaybackService promotes to a foreground service while
+         media plays or casts (media3-session default notification). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <application
         android:allowBackup="true"
@@ -29,7 +33,33 @@
             android:name=".PlayerActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden"
+            android:theme="@style/PeakCamsPlayerTheme"
             android:label="Peak Cams — live" />
+
+        <!-- vc11: Media3 Cast options — DefaultCastOptionsProvider
+             selects the Default Media Receiver (CC1AD845); no custom
+             receiver is registered for this app. -->
+        <meta-data
+            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            android:value="androidx.media3.cast.DefaultCastOptionsProvider" />
+
+        <!-- vc11: lets the system output switcher discover Cast
+             devices and reroute media without opening the app. -->
+        <receiver
+            android:name="androidx.mediarouter.media.MediaTransferReceiver"
+            android:exported="true" />
+
+        <!-- vc11: the shared CastPlayer lives here (PlaybackService);
+             PlayerActivity drives it with a MediaController. -->
+        <service
+            android:name=".PlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="android.media.session.MediaButtonReceiver" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".CamWallpaperService"

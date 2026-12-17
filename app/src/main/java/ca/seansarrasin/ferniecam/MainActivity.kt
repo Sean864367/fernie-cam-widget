@@ -609,6 +609,9 @@ class MainActivity : ComponentActivity() {
                 .putExtra(PlayerActivity.EXTRA_PAGE_URL, stream.pageUrl)
                 .putExtra(PlayerActivity.EXTRA_META_URL, metaUrl)
                 .putExtra(PlayerActivity.EXTRA_STREAM_ID, stream.id)
+                // vc11: the snapshot URL is what the TV shows while
+                // casting the MJPEG camera (see CastMedia).
+                .putExtra(PlayerActivity.EXTRA_IMAGE_URL, stream.imageUrl)
             startActivity(intent)
         } else {
             openLive(stream)
