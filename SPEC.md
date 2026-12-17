@@ -627,6 +627,48 @@ Sean's install of vc10 is the final confirmation (same emulator
 limitation as vc1–vc9; the defect mechanism itself is proven by
 the JVM repro + negative control above, not inferred).
 
+## vc11 (1.9) — Chromecast (Dec 17, 2026)
+
+Sean asked for an easy way to cast Peak Cams to a Chromecast, with
+the TV carrying the feed directly. Built with Jetpack Media3 Cast
+per the Google media3-cast skill (which takes precedence over the
+legacy GMS Cast SDK): all Media3 modules move 1.4.1 → 1.9.0, a new
+PlaybackService (MediaSessionService) holds one CastPlayer whose
+local player is the vc9-tuned ExoPlayer, and PlayerActivity drives
+it through a MediaController with a MediaRouteButton in its chrome
+(FragmentActivity + AppCompat-descendant player theme, as the
+skill requires). The manifest's DefaultCastOptionsProvider selects
+the Default Media Receiver (CC1AD845) — no custom receiver is
+registered. Full design + failure matrix:
+`build-logs/SPEC-UPDATE-vc11.md`.
+
+Per-feed treatment: the four HLS feeds (Fernie Fox, Pass
+Powderkeg, Lethbridge Water Tower, Whoop-Up Drive) hand their
+resolved playlist URL to the TV, which streams it itself; opening
+a different camera while casting switches the TV's feed; leaving
+the player stops local playback but a cast keeps playing. The
+MJPEG Fernie Golf feed cannot be played by the Default Media
+Receiver at all, so while casting it the TV shows the camera's
+latest snapshot photo, refreshed every 60 s (CastMedia plan logic,
+9 new JVM tests; the phone still plays the real MJPEG stream when
+not casting). The six still-photo cameras' JPEGs are the castable
+photo item under the same plan logic.
+
+Verification: CI release run 50042565149 green — `gradle
+testDebugUnitTest assembleRelease` BUILD SUCCESSFUL, `gh run
+watch` exit 0 (75 tests incl. the 9 new). Published APK inspected
+locally (aapt2): `ca.seansarrasin.ferniecam` **versionCode='11'
+versionName='1.9'**; manifest carries the
+DefaultCastOptionsProvider meta-data, MediaTransferReceiver and
+PlaybackService (mediaPlayback); `apksigner verify` signer
+SHA-256 `d9e31a194760a8b445bc3dd3abdf7c224d77f8a02756a9ad59f408a3fda3f36f`
+— identical to vc5–vc10, so vc11 installs as an update. APK
+12,552,190 bytes (Cast/mediarouter/appcompat/session libraries now
+bundled). Prerelease tag `apk-vc11-50042565149`, asset
+`peak-cams-vc11.apk`. Remaining unprovable-from-the-sandbox item:
+a real Chromecast handshake — Sean's on-device cast test is the
+final confirmation (same limitation class as vc1–vc10).
+
 ## Signing
 Fresh release keystore generated for this app only, stored at
 `build-logs/ci-keystore/fernie-cam-release.jks` (chmod 600, gitignored) with its
