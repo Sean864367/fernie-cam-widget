@@ -15,30 +15,33 @@ class CamAreasTest {
         removable = removable,
     )
 
-    /** The real published list, in streams.json order. */
-    private val realEleven = listOf(
+    /** The real published list, in streams.json order (vc12: 12 cams). */
+    private val realTwelve = listOf(
         "fernie-fox", "fernie-golf", "pass-powderkeg",
         "lethbridge-water-tower", "whoop-up-drive",
         "turtle-mountain-south-peak", "turtle-mountain-bellevue",
         "fernie-alpine-griz", "fernie-alpine-cedar-bowl",
         "fernie-alpine-lizard-bowl", "fernie-alpine-white-pass",
+        "st-eugene",
     ).map { stream(it) }
 
     @Test
-    fun group_realEleven_fern6Crowsnest3Lethbridge2() {
-        val groups = CamAreas.group(realEleven)
+    fun group_realTwelve_fern6Crowsnest3Lethbridge2Cranbrook1() {
+        val groups = CamAreas.group(realTwelve)
         assertEquals(
-            listOf("Fernie", "Crowsnest Pass", "Lethbridge"),
+            listOf("Fernie", "Crowsnest Pass", "Lethbridge", "Cranbrook"),
             groups.map { it.title },
         )
         assertEquals(6, groups[0].streams.size)
         assertEquals(3, groups[1].streams.size)
         assertEquals(2, groups[2].streams.size)
+        assertEquals(1, groups[3].streams.size)
+        assertEquals("st-eugene", groups[3].streams[0].id)
     }
 
     @Test
     fun group_preservesInputOrderWithinArea() {
-        val groups = CamAreas.group(realEleven)
+        val groups = CamAreas.group(realTwelve)
         assertEquals(
             listOf(
                 "fernie-fox", "fernie-golf", "fernie-alpine-griz",
@@ -63,7 +66,7 @@ class CamAreasTest {
 
     @Test
     fun group_localStream_yourCameras_lastGroup() {
-        val groups = CamAreas.group(realEleven + stream("local-ab12cd34", removable = true))
+        val groups = CamAreas.group(realTwelve + stream("local-ab12cd34", removable = true))
         assertEquals("Your cameras", groups.last().title)
         assertEquals(listOf("local-ab12cd34"), groups.last().streams.map { it.id })
     }
@@ -83,5 +86,6 @@ class CamAreasTest {
         assertEquals("Crowsnest Pass", CamAreas.areaTitleFor(stream("turtle-mountain-bellevue")))
         assertEquals("Lethbridge", CamAreas.areaTitleFor(stream("lethbridge-water-tower")))
         assertEquals("Lethbridge", CamAreas.areaTitleFor(stream("whoop-up-drive")))
+        assertEquals("Cranbrook", CamAreas.areaTitleFor(stream("st-eugene")))
     }
 }

@@ -4,4 +4,5 @@
     <string name="widget_description">Latest frame from your selected camera — Fernie by default. Tap to switch cameras.</string>
     <string name="wallpaper_label">Peak Cams Live Wallpaper</string>
     <string name="wallpaper_description">Your selected camera — Fernie by default — as your phone background, refreshed about every 30 minutes. Switch cameras in the app and the wallpaper follows.</string>
+    <string name="player_error_title">Live stream unavailable</string>
 </resources>

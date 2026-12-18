@@ -38,12 +38,20 @@ import java.util.concurrent.Executors
  * stream connects and whenever live playback is unavailable. Local
  * streams keep the snapshot-only preview.
  *
- * vc7 (Sean's ruling, Dec 7, 2026): the six still-photo cameras
- * (kind "image" — Turtle Mountain ×2, Fernie Alpine ×4) stay in the
- * app but are labelled honestly everywhere: "📷 STILL PHOTO" badge,
- * "still photo, updates periodically" wording, and tapping one opens
- * its source page instead of the live player. True streams keep the
- * LIVE badge.
+ * vc7 (Sean's ruling, Dec 7, 2026): the still-photo cameras
+ * (kind "image") stay in the app but are labelled honestly
+ * everywhere: "📷 STILL PHOTO" badge, "still photo, updates
+ * periodically" wording, and tapping one opens its source page
+ * instead of the live player. True streams keep the LIVE badge.
+ *
+ * vc12: three of the four Fernie Alpine stills (Griz, Lizard Bowl,
+ * White Pass) plus the new St. Eugene Resort cam are YouTube live
+ * streams — they keep the LIVE badge and open the player, which
+ * embeds the YouTube player (see YoutubeLive). Their hero preview
+ * stays the snapshot: for these cams the server grabs YouTube's own
+ * live thumbnail, so the preview picture is current even though the
+ * moving video starts on tap. Cedar Bowl and Turtle Mountain ×2
+ * remain still photos.
  *
  * vc8: the picker no longer waits on the network to show anything —
  * the saved list renders first, the fresh index and thumbnails follow,
@@ -477,6 +485,13 @@ class MainActivity : ComponentActivity() {
                 when (resolved.kind) {
                     LiveLinks.Kind.HLS -> startPreviewHls(resolved.url, generation)
                     LiveLinks.Kind.MJPEG -> startPreviewMjpeg(resolved.url, generation)
+                    LiveLinks.Kind.YOUTUBE -> {
+                        // vc12: no inline WebView embed in the picker —
+                        // the hero keeps showing the snapshot, which for
+                        // a YouTube cam IS the stream's current live
+                        // thumbnail (grabbed server-side). The full live
+                        // video plays in PlayerActivity on tap.
+                    }
                 }
             }
         }

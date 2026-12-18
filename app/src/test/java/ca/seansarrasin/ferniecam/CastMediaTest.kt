@@ -24,6 +24,9 @@ class CastMediaTest {
     private val mjpeg = LiveLinks.LiveLink(
         LiveLinks.Kind.MJPEG, "http://184.68.127.82:89/mjpg/video.mjpg"
     )
+    private val youtube = LiveLinks.LiveLink(
+        LiveLinks.Kind.YOUTUBE, "MGKJlITiEZA"
+    )
     private val snap = "https://example.com/snapshots/fernie-golf.jpg"
 
     @Test
@@ -36,6 +39,23 @@ class CastMediaTest {
     fun mjpegFeedCastsAsSnapshotPhoto() {
         val plan = CastMedia.plan(mjpeg, isStillPhoto = false, imageUrl = snap)
         assertEquals(CastMedia.Plan.Photo(snap), plan)
+    }
+
+    @Test
+    fun youtubeFeedCastsAsSnapshotPhoto() {
+        // vc12: the Default Media Receiver cannot host the YouTube
+        // embed; the TV gets the camera's snapshot — for these cams
+        // the stream's current live thumbnail.
+        val plan = CastMedia.plan(youtube, isStillPhoto = false, imageUrl = snap)
+        assertEquals(CastMedia.Plan.Photo(snap), plan)
+    }
+
+    @Test
+    fun youtubeFeedWithoutSnapshotCastsNothing() {
+        assertEquals(
+            CastMedia.Plan.None,
+            CastMedia.plan(youtube, isStillPhoto = false, imageUrl = null),
+        )
     }
 
     @Test

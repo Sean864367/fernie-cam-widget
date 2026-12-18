@@ -31,6 +31,15 @@
         android:visibility="gone"
         android:contentDescription="Live camera picture" />
 
+    <!-- vc12: YouTube live streams play in the embedded YouTube
+         player hosted by this WebView (see YoutubeLive). -->
+    <WebView
+        android:id="@+id/player_youtube"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone"
+        android:contentDescription="Live YouTube camera stream" />
+
     <LinearLayout
         android:id="@+id/player_chrome"
         android:layout_width="match_parent"
@@ -106,9 +115,10 @@
         android:visibility="gone">
 
         <TextView
+            android:id="@+id/player_error_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Live stream unavailable"
+            android:text="@string/player_error_title"
             android:textColor="#FFFFFF"
             android:textSize="16sp" />
 

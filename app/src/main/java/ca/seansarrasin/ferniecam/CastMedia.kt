@@ -16,7 +16,12 @@ package ca.seansarrasin.ferniecam
  *    casting, the TV shows the camera's latest published snapshot as a
  *    photo instead, refreshed on [PHOTO_REFRESH_MS]. The phone keeps
  *    playing the real MJPEG stream locally whenever it is not casting.
- *  - The six still-photo cameras are photos by nature: their published
+ *  - The YouTube live streams (vc12: Fernie Alpine Griz / Lizard Bowl
+ *    / White Pass, St. Eugene) play in an embedded web player the
+ *    receiver cannot host either — same photo treatment as MJPEG,
+ *    except their "snapshot" is the stream's current live thumbnail,
+ *    so the TV picture stays genuinely recent.
+ *  - The still-photo cameras are photos by nature: their published
  *    JPEG is exactly what the TV should show.
  *
  * This object decides, purely, which of those hand-overs applies.
@@ -47,9 +52,9 @@ object CastMedia {
     /**
      * The cast plan for a camera.
      *
-     * @param link the resolved live link (HLS or MJPEG), or null when no
-     *   live link is known yet / the camera has none.
-     * @param isStillPhoto true for the six kind-"image" cameras.
+     * @param link the resolved live link (HLS, MJPEG or YouTube), or
+     *   null when no live link is known yet / the camera has none.
+     * @param isStillPhoto true for the kind-"image" cameras.
      * @param imageUrl the camera's published snapshot JPEG URL (the
      *   snapshot-branch <id>.jpg for server streams), or null.
      */
@@ -67,9 +72,10 @@ object CastMedia {
                 val url = link.url.trim()
                 if (url.isNotEmpty()) Plan.Video(url) else Plan.None
             }
-            LiveLinks.Kind.MJPEG ->
-                // The receiver cannot play MJPEG; the freshest snapshot
-                // is the honest stand-in (see class doc).
+            LiveLinks.Kind.MJPEG, LiveLinks.Kind.YOUTUBE ->
+                // The receiver can play neither MJPEG nor a YouTube
+                // embed; the freshest snapshot is the honest stand-in
+                // (see class doc).
                 if (photo != null) Plan.Photo(photo) else Plan.None
             null -> Plan.None
         }

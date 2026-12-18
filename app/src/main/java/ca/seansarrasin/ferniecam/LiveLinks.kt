@@ -22,10 +22,20 @@ import java.time.Instant
  * Angelcam URL is usually stale; with the iframe URL the app resolves a
  * fresh playlist itself whenever the published one is over an hour old
  * (see shouldResolveFresh / AngelcamResolver).
+ *
+ * vc12 adds, for the YouTube live-stream cameras:
+ *   "youtube_id": "MGKJlITiEZA"   (the live stream's video id)
+ *   "youtube_live": true          (the grabber's latest liveness probe:
+ *                                  YouTube serves the stream's live
+ *                                  thumbnail only while it is live)
+ * The player embeds the YouTube player for the id (see YoutubeLive);
+ * a published youtube_live of false means the stream was down at the
+ * last grab, so the player shows its offline state immediately instead
+ * of embedding a dead player.
  */
 object LiveLinks {
 
-    enum class Kind { HLS, MJPEG }
+    enum class Kind { HLS, MJPEG, YOUTUBE }
 
     data class LiveLink(val kind: Kind, val url: String)
 
@@ -38,11 +48,26 @@ object LiveLinks {
         return value.takeIf { it.isNotEmpty() }
     }
 
-    /** The playable live link in a stream's meta JSON; HLS wins if both are present. */
+    /**
+     * The playable live link in a stream's meta JSON; HLS wins when
+     * several are present, then MJPEG, then a YouTube video id (whose
+     * LiveLink.url carries the id, not a URL — see YoutubeLive).
+     */
     fun parseLiveLink(json: String): LiveLink? {
         extractString(json, "hls_url")?.let { return LiveLink(Kind.HLS, it) }
         extractString(json, "mjpeg_url")?.let { return LiveLink(Kind.MJPEG, it) }
+        extractString(json, "youtube_id")?.let { return LiveLink(Kind.YOUTUBE, it) }
         return null
+    }
+
+    /**
+     * The published YouTube liveness flag ("youtube_live": true/false);
+     * null when absent or not a JSON boolean — an unknown state, which
+     * the player treats as "try the embed" (see YoutubeLive.decide).
+     */
+    fun parseYoutubeLive(json: String): Boolean? {
+        val match = Regex(""""youtube_live"\s*:\s*(true|false)""").find(json) ?: return null
+        return match.groupValues[1] == "true"
     }
 
     /** When the published HLS URL was resolved; null if absent/malformed. */
@@ -79,12 +104,16 @@ object LiveLinks {
         val link: LiveLink?,
         val iframeUrl: String?,
         val hlsFetchedAt: Instant?,
+        /** vc12: the grabber's YouTube liveness flag; null when the
+         *  meta predates vc12 or the probe result is unknown. */
+        val youtubeLive: Boolean? = null,
     )
 
     fun parseMeta(json: String): MetaInfo = MetaInfo(
         link = parseLiveLink(json),
         iframeUrl = parseIframeUrl(json),
         hlsFetchedAt = parseHlsFetchedAt(json),
+        youtubeLive = parseYoutubeLive(json),
     )
 
     /**

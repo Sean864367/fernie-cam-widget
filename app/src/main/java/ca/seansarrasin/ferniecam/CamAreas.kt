@@ -3,23 +3,26 @@ package ca.seansarrasin.ferniecam
 /**
  * Area grouping for the camera picker (no Android APIs; JVM-unit-tested).
  *
- * vc9: the picker groups the 11 server cameras under their areas —
+ * vc9: the picker groups the server cameras under their areas —
  * Fernie (6), Crowsnest Pass (3), Lethbridge (2) — instead of one flat
- * list. The area comes from the stream id, which the server config
- * (streams.json) controls; user-added streams form "Your cameras" and
- * any future id that matches nothing lands in "More cameras" — a
- * stream is never dropped for not matching a known area.
+ * list. vc12 adds Cranbrook (1: St. Eugene Resort). The area comes
+ * from the stream id, which the server config (streams.json) controls;
+ * user-added streams form "Your cameras" and any future id that
+ * matches nothing lands in "More cameras" — a stream is never dropped
+ * for not matching a known area.
  */
 object CamAreas {
 
     const val FERNIE = "Fernie"
     const val CROWSNEST_PASS = "Crowsnest Pass"
     const val LETHBRIDGE = "Lethbridge"
+    const val CRANBROOK = "Cranbrook"
     const val YOUR_CAMERAS = "Your cameras"
     const val MORE_CAMERAS = "More cameras"
 
     /** Display order of the area sections. */
-    private val ORDER = listOf(FERNIE, CROWSNEST_PASS, LETHBRIDGE, YOUR_CAMERAS, MORE_CAMERAS)
+    private val ORDER =
+        listOf(FERNIE, CROWSNEST_PASS, LETHBRIDGE, CRANBROOK, YOUR_CAMERAS, MORE_CAMERAS)
 
     data class Group(val title: String, val streams: List<CamStream>)
 
@@ -30,6 +33,7 @@ object CamAreas {
         stream.id.startsWith("turtle-mountain-") -> CROWSNEST_PASS
         stream.id.startsWith("lethbridge-") -> LETHBRIDGE
         stream.id.startsWith("whoop-up-") -> LETHBRIDGE
+        stream.id.startsWith("st-eugene") -> CRANBROOK
         else -> MORE_CAMERAS
     }
 

@@ -28,13 +28,25 @@ data class CamStream(
      * True for the still-photo cameras (kind "image"): they republish a
      * still JPEG periodically and have NO live video. The UI must label
      * them as still photos, never as live (Sean's vc7 ruling, Dec 7,
-     * 2026 — the six stills stay in the app only while honestly labelled).
+     * 2026 — the stills stay in the app only while honestly labelled).
      */
     val isStillPhoto: Boolean get() = kind == KIND_IMAGE
+
+    /**
+     * True for the YouTube live-stream cameras (kind "youtube", vc12):
+     * genuine live video, played in-app through the embedded YouTube
+     * player (see YoutubeLive / PlayerActivity). Their published
+     * snapshot is the stream's current live thumbnail, grabbed
+     * server-side. They are LIVE cameras for labelling purposes.
+     */
+    val isYouTube: Boolean get() = kind == KIND_YOUTUBE
 
     companion object {
         /** streams.json kind for still-photo cameras. */
         const val KIND_IMAGE = "image"
+
+        /** streams.json kind for YouTube live-stream cameras (vc12). */
+        const val KIND_YOUTUBE = "youtube"
 
         /** Default for entries that carry no kind: a live video stream. */
         const val KIND_LIVE = "live"

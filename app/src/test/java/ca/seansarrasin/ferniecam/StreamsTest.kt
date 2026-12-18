@@ -229,7 +229,7 @@ class StreamsTest {
       "id": "fernie-alpine-griz",
       "name": "Fernie Alpine \u2014 Griz Cam",
       "page_url": "https://skifernie.com/conditions/mountain-cam/",
-      "kind": "image",
+      "kind": "youtube",
       "captured_at_utc": "2026-12-08T00:55:17Z"
     },
     {
@@ -243,27 +243,36 @@ class StreamsTest {
       "id": "fernie-alpine-lizard-bowl",
       "name": "Fernie Alpine \u2014 Lizard Bowl",
       "page_url": "https://skifernie.com/conditions/mountain-cam/",
-      "kind": "image",
+      "kind": "youtube",
       "captured_at_utc": "2026-12-08T00:55:19Z"
     },
     {
       "id": "fernie-alpine-white-pass",
       "name": "Fernie Alpine \u2014 White Pass",
       "page_url": "https://skifernie.com/conditions/mountain-cam/",
-      "kind": "image",
+      "kind": "youtube",
       "captured_at_utc": "2026-12-08T00:55:20Z"
+    },
+    {
+      "id": "st-eugene",
+      "name": "St. Eugene Resort",
+      "page_url": "https://www.steugene.ca/webcams-weather/",
+      "kind": "youtube",
+      "captured_at_utc": "2026-12-08T00:55:21Z"
     }
   ]
 }
     """.trimIndent()
 
     @Test
-    fun parseIndex_realPublishedIndex_parsesAllEleven() {
+    fun parseIndex_realPublishedIndex_parsesAllTwelve() {
         // Regression test for the vc7 empty-picker bug: the real index
-        // the app downloads must parse to all 11 cams, with exactly the
-        // six "image" cameras flagged as still photos.
+        // the app downloads must parse to all 12 cams (vc12 added
+        // St. Eugene), with exactly the three remaining "image" cameras
+        // flagged as still photos and the four YouTube live streams
+        // flagged as YouTube — never as stills.
         val streams = Streams.parseIndex(realIndexJson)
-        assertEquals(11, streams.size)
+        assertEquals(12, streams.size)
         assertEquals(
             listOf(
                 "fernie-fox", "fernie-golf", "pass-powderkeg",
@@ -271,20 +280,27 @@ class StreamsTest {
                 "turtle-mountain-south-peak", "turtle-mountain-bellevue",
                 "fernie-alpine-griz", "fernie-alpine-cedar-bowl",
                 "fernie-alpine-lizard-bowl", "fernie-alpine-white-pass",
+                "st-eugene",
             ),
             streams.map { it.id },
         )
         assertEquals("Fernie — Fernie Fox Hotel", streams[0].name)
-        assertEquals(6, streams.count { it.isStillPhoto })
+        assertEquals(3, streams.count { it.isStillPhoto })
         assertEquals(
             setOf(
                 "turtle-mountain-south-peak", "turtle-mountain-bellevue",
-                "fernie-alpine-griz", "fernie-alpine-cedar-bowl",
-                "fernie-alpine-lizard-bowl", "fernie-alpine-white-pass",
+                "fernie-alpine-cedar-bowl",
             ),
             streams.filter { it.isStillPhoto }.map { it.id }.toSet(),
         )
-        assertEquals(5, streams.count { !it.isStillPhoto })
+        assertEquals(
+            setOf(
+                "fernie-alpine-griz", "fernie-alpine-lizard-bowl",
+                "fernie-alpine-white-pass", "st-eugene",
+            ),
+            streams.filter { it.isYouTube }.map { it.id }.toSet(),
+        )
+        assertEquals(9, streams.count { !it.isStillPhoto })
     }
 
     @Test

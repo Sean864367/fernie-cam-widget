@@ -110,6 +110,25 @@ app (Dec 4, 2026): no periodic-still cameras. Verified live Dec 4, 2026:
   its source page rather than the live player. True streams are
   unchanged, as is the back-navigation rule (picker is root → "Leave
   Fernie Cam?" prompt).
+- **vc12 change (Dec 17, 2026, Sean accepted the "live snow" Idea):**
+  three of the four Fernie Alpine stills and the St. Eugene cam are
+  YouTube live streams — the very thing that made St. Eugene
+  un-addable in vc6 is now a supported kind. Grabber kind `youtube`:
+  the meta publishes `youtube_id` + `youtube_live`, and the frame is
+  YouTube's live thumbnail (`i.ytimg.com/vi/<id>/hqdefault_live.jpg`),
+  which YouTube serves only while the stream is live (404 = offline,
+  published as `youtube_live: false` via the failure path). Ids,
+  verified live + embeddable Dec 17, 2026 (oEmbed titles + yt-dlp
+  `is_live`): Griz `MGKJlITiEZA` ("Fernie Griz Fresh Snow"), Lizard
+  Bowl `KAMmoKIweUM`, White Pass `rz6_8QU5iBA`, St. Eugene golf
+  course view `1w3vDGPofvs` (the resort's second stream, "Front",
+  `75_mNQUeTS4`, is not added — one St. Eugene view, per the Idea).
+  The app plays them in an embedded YouTube player (YoutubeLive);
+  Cedar Bowl stays a still (RCR still + the resort's own Cedar Bowl
+  stream were both outside the Idea's four named views). Lizard
+  Bowl's `min_luma` drops to 20: the 480×360 live thumbnail is
+  letterboxed and its night scene measured 20.9 (a true black slate
+  measures ~16).
 
 ## Multi-stream behaviour (Sean's requirement, added Dec 4, 2026)
 - One widget, **one active stream**. Tapping the widget opens the app's **picker**.

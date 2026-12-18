@@ -1,5 +1,6 @@
 package ca.seansarrasin.ferniecam
 
+import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
@@ -11,6 +12,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
@@ -77,6 +81,18 @@ import kotlin.math.abs
  * notification / cast button can stop it). This activity extends
  * FragmentActivity and uses an AppCompat-descendant theme because
  * the MediaRouteButton dialog requires both.
+ *
+ * vc12 (YouTube live streams): the Fernie Alpine Griz / Lizard Bowl /
+ * White Pass cams and St. Eugene play through the embedded YouTube
+ * IFrame player in a WebView (see YoutubeLive). The meta's
+ * "youtube_live" flag short-circuits a known-offline stream straight
+ * to the error panel ("This live stream is offline right now");
+ * otherwise the embed's own events judge — PLAYING hides the poster,
+ * an error (or 25 s without PLAYING) runs the meta-refetch recovery
+ * once and then the same panel. While casting, a YouTube cam gets
+ * the photo treatment like MJPEG: the Default Media Receiver cannot
+ * host a web embed, so the TV shows the camera's latest snapshot —
+ * which for these cams is YouTube's current live thumbnail.
  */
 @OptIn(UnstableApi::class)
 class PlayerActivity : FragmentActivity() {
@@ -88,6 +104,12 @@ class PlayerActivity : FragmentActivity() {
         const val EXTRA_STREAM_ID = "ca.seansarrasin.ferniecam.extra.STREAM_ID"
         const val EXTRA_IMAGE_URL = "ca.seansarrasin.ferniecam.extra.IMAGE_URL"
         private const val CHROME_HIDE_DELAY_MS = 3_000L
+
+        /** vc12: an embed that has not reached PLAYING by then has failed. */
+        private const val YOUTUBE_START_TIMEOUT_MS = 25_000L
+
+        /** vc12: the error panel's wording for a YouTube stream that is down. */
+        private const val YOUTUBE_OFFLINE_MESSAGE = "This live stream is offline right now"
     }
 
     private val executor = Executors.newCachedThreadPool()
@@ -95,10 +117,12 @@ class PlayerActivity : FragmentActivity() {
 
     private lateinit var playerView: PlayerView
     private lateinit var mjpegView: ImageView
+    private lateinit var youtubeView: WebView
     private lateinit var posterView: ImageView
     private lateinit var chrome: View
     private lateinit var statusText: TextView
     private lateinit var errorPanel: View
+    private lateinit var errorTitle: TextView
 
     private var streamName = "Live stream"
     private var streamId = ""
@@ -111,6 +135,13 @@ class PlayerActivity : FragmentActivity() {
     private var playbackRemote = false
 
     private var mjpeg: MjpegStreamer? = null
+
+    /** vc12: the video id currently loaded in the YouTube embed, if any. */
+    private var youtubeLoadedId: String? = null
+
+    /** vc12: true once the embed reports it is actually playing. */
+    private var youtubePlaying = false
+
     private var currentLink: LiveLinks.LiveLink? = null
     private var metaInfo: LiveLinks.MetaInfo? = null
     private var freshResolveTried = false
@@ -126,6 +157,35 @@ class PlayerActivity : FragmentActivity() {
     private var tapDownY = 0f
 
     private val hideChromeRunnable = Runnable { setChromeVisible(false) }
+
+    /** vc12: no PLAYING event from the embed within the timeout = failure. */
+    private val youtubeTimeoutRunnable = Runnable {
+        if (!youtubePlaying) onYoutubeFailed()
+    }
+
+    /**
+     * vc12: events from the embedded YouTube player (see
+     * YoutubeLive.playerHtml). Callbacks arrive on a WebView thread —
+     * everything hops to the UI thread and re-checks the lifecycle.
+     */
+    private inner class YoutubeBridge {
+        @JavascriptInterface
+        fun onEvent(event: String) {
+            runOnUiThread {
+                if (isFinishing || gaveUp) return@runOnUiThread
+                when {
+                    event == "playing" -> {
+                        youtubePlaying = true
+                        chromeHandler.removeCallbacks(youtubeTimeoutRunnable)
+                        hidePoster()
+                        showStatus(null)
+                    }
+                    event.startsWith("error") -> onYoutubeFailed()
+                    // "ready": the start timeout still guards the wait.
+                }
+            }
+        }
+    }
 
     /** Periodically reloads the cast photo item with a fresh URL. */
     private val photoRefreshRunnable = object : Runnable {
@@ -195,10 +255,12 @@ class PlayerActivity : FragmentActivity() {
         setContentView(R.layout.activity_player)
         playerView = findViewById(R.id.player_view)
         mjpegView = findViewById(R.id.mjpeg_view)
+        youtubeView = findViewById(R.id.player_youtube)
         posterView = findViewById(R.id.player_poster)
         chrome = findViewById(R.id.player_chrome)
         statusText = findViewById(R.id.player_status)
         errorPanel = findViewById(R.id.player_error)
+        errorTitle = findViewById(R.id.player_error_title)
         streamName = intent.getStringExtra(EXTRA_NAME) ?: "Live stream"
         streamId = intent.getStringExtra(EXTRA_STREAM_ID) ?: ""
         pageUrl = intent.getStringExtra(EXTRA_PAGE_URL) ?: ""
@@ -226,6 +288,8 @@ class PlayerActivity : FragmentActivity() {
         playerView.setOnTouchListener(videoTapListener)
         mjpegView.setOnTouchListener(videoTapListener)
         posterView.setOnTouchListener(videoTapListener)
+        setupYoutubeView()
+        youtubeView.setOnTouchListener(videoTapListener)
         chrome.visibility = View.GONE
         enterFullscreen()
         loadPoster()
@@ -301,6 +365,16 @@ class PlayerActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         if (!chromeVisible) enterFullscreen()
+        if (::youtubeView.isInitialized) {
+            youtubeView.onResume()
+            // A WebView pause can leave the embed paused; nudge it.
+            if (youtubeLoadedId != null && !gaveUp) {
+                youtubeView.evaluateJavascript(
+                    "if (window.player && player.playVideo) player.playVideo();",
+                    null,
+                )
+            }
+        }
         // After a pause (which stops local playback), resume applying
         // the current link: HLS replays through the controller, the
         // MJPEG streamer restarts. A cast is not interrupted.
@@ -309,6 +383,7 @@ class PlayerActivity : FragmentActivity() {
 
     override fun onPause() {
         super.onPause()
+        if (::youtubeView.isInitialized) youtubeView.onPause()
         if (!playbackRemote) {
             controller?.pause()
             stopMjpeg()
@@ -318,6 +393,10 @@ class PlayerActivity : FragmentActivity() {
     override fun onDestroy() {
         chromeHandler.removeCallbacksAndMessages(null)
         stopMjpeg()
+        if (::youtubeView.isInitialized) {
+            stopYoutube()
+            youtubeView.destroy()
+        }
         super.onDestroy()
     }
 
@@ -371,7 +450,7 @@ class PlayerActivity : FragmentActivity() {
 
     // ------------------------------------------------------------ link loading
 
-    private fun loadLinkAndPlay() {
+    private fun loadLinkAndPlay(allowCache: Boolean = true) {
         val meta = metaUrl
         if (meta == null) {
             showErrorPanel()
@@ -379,7 +458,7 @@ class PlayerActivity : FragmentActivity() {
         }
         showStatus("Loading live stream…")
         executor.execute {
-            val loaded = LiveLinkLoader.fetchMeta(meta)
+            val loaded = LiveLinkLoader.fetchMeta(meta, allowCache = allowCache)
             var link = loaded?.info?.link
             var freshTried = false
             if (loaded != null && LiveLinks.shouldResolveFresh(loaded.info, Instant.now())) {
@@ -408,9 +487,10 @@ class PlayerActivity : FragmentActivity() {
     /**
      * Route the current link to wherever playback belongs right now:
      * the shared CastPlayer (phone or TV) for HLS, the local MJPEG
-     * streamer on the phone, or — while casting the MJPEG camera —
-     * its snapshot photo on the TV. Re-run whenever the link changes
-     * or the playback location (local/remote) flips.
+     * streamer on the phone, the YouTube embed for a YouTube cam, or —
+     * while casting an MJPEG/YouTube camera — its snapshot photo on
+     * the TV. Re-run whenever the link changes or the playback
+     * location (local/remote) flips.
      */
     private fun applyPlayback() {
         val link = currentLink ?: return
@@ -418,6 +498,7 @@ class PlayerActivity : FragmentActivity() {
         when (link.kind) {
             LiveLinks.Kind.HLS -> applyHls(link.url)
             LiveLinks.Kind.MJPEG -> applyMjpeg(link.url)
+            LiveLinks.Kind.YOUTUBE -> applyYoutube(link)
         }
     }
 
@@ -425,7 +506,9 @@ class PlayerActivity : FragmentActivity() {
         stopPhotoRefresh()
         photoUrlBase = null
         stopMjpeg()
+        stopYoutube()
         mjpegView.visibility = View.GONE
+        youtubeView.visibility = View.GONE
         if (playbackRemote) {
             // The video renders on the TV; the phone keeps the poster
             // up as the casting backdrop.
@@ -454,6 +537,8 @@ class PlayerActivity : FragmentActivity() {
         if (!playbackRemote) {
             stopPhotoRefresh()
             photoUrlBase = null
+            stopYoutube()
+            youtubeView.visibility = View.GONE
             controller?.let {
                 if (it.mediaItemCount > 0) {
                     it.stop()
@@ -468,20 +553,124 @@ class PlayerActivity : FragmentActivity() {
         // Casting: the Default Media Receiver cannot play MJPEG, so
         // the TV gets this camera's latest snapshot as a photo,
         // refreshed on a timer (CastMedia).
+        applyCastPhoto(LiveLinks.LiveLink(LiveLinks.Kind.MJPEG, url))
+    }
+
+    /**
+     * vc12: play a YouTube live-stream camera. While casting, the TV
+     * cannot host the web embed, so it gets the photo treatment (the
+     * camera's snapshot IS YouTube's current live thumbnail). Locally,
+     * a stream the grabber last probed as offline — or a malformed
+     * video id — goes straight to the unavailable panel; anything
+     * else loads the embed and lets its events judge (see
+     * YoutubeLive).
+     */
+    private fun applyYoutube(link: LiveLinks.LiveLink) {
+        if (playbackRemote) {
+            applyCastPhoto(link)
+            return
+        }
+        stopPhotoRefresh()
+        photoUrlBase = null
         stopMjpeg()
         mjpegView.visibility = View.GONE
         playerView.visibility = View.GONE
+        controller?.let {
+            if (it.mediaItemCount > 0) {
+                it.stop()
+                it.clearMediaItems()
+            }
+        }
+        val videoId = link.url.trim()
+        if (!YoutubeLive.isValidVideoId(videoId)) {
+            stopYoutube()
+            showErrorPanel()
+            return
+        }
+        if (YoutubeLive.decide(metaInfo?.youtubeLive) ==
+            YoutubeLive.Decision.SHOW_UNAVAILABLE
+        ) {
+            stopYoutube()
+            showErrorPanel(YOUTUBE_OFFLINE_MESSAGE)
+            return
+        }
+        youtubeView.visibility = View.VISIBLE
+        if (youtubeLoadedId != videoId) {
+            posterView.visibility = View.VISIBLE
+            showStatus("Loading live stream…")
+        }
+        loadYoutubeEmbed(videoId)
+    }
+
+    /**
+     * Casting a camera whose feed the Default Media Receiver cannot
+     * play (MJPEG, YouTube): the TV gets the camera's latest snapshot
+     * as a photo, refreshed on a timer (CastMedia).
+     */
+    private fun applyCastPhoto(link: LiveLinks.LiveLink) {
+        stopMjpeg()
+        stopYoutube()
+        mjpegView.visibility = View.GONE
+        youtubeView.visibility = View.GONE
+        playerView.visibility = View.GONE
         posterView.visibility = View.VISIBLE
         showStatus("Casting to TV — $streamName (photo, updates every minute)")
-        val plan = CastMedia.plan(
-            LiveLinks.LiveLink(LiveLinks.Kind.MJPEG, url),
-            isStillPhoto = false,
-            imageUrl = imageUrl,
-        )
+        val plan = CastMedia.plan(link, isStillPhoto = false, imageUrl = imageUrl)
         val c = controller ?: return
         if (plan is CastMedia.Plan.Photo) {
             setPhotoItem(c, plan.url)
             startPhotoRefresh()
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setupYoutubeView() {
+        youtubeView.settings.javaScriptEnabled = true
+        youtubeView.settings.mediaPlaybackRequiresUserGesture = false
+        youtubeView.webViewClient = WebViewClient()
+        youtubeView.addJavascriptInterface(YoutubeBridge(), "PeakCamsBridge")
+    }
+
+    /** Load (once per video id) the IFrame-player page and arm the timeout. */
+    private fun loadYoutubeEmbed(videoId: String) {
+        if (youtubeLoadedId == videoId) return
+        youtubeLoadedId = videoId
+        youtubePlaying = false
+        youtubeView.loadDataWithBaseURL(
+            "https://www.youtube-nocookie.com/",
+            YoutubeLive.playerHtml(videoId),
+            "text/html",
+            "UTF-8",
+            null,
+        )
+        chromeHandler.removeCallbacks(youtubeTimeoutRunnable)
+        chromeHandler.postDelayed(youtubeTimeoutRunnable, YOUTUBE_START_TIMEOUT_MS)
+    }
+
+    private fun stopYoutube() {
+        chromeHandler.removeCallbacks(youtubeTimeoutRunnable)
+        youtubePlaying = false
+        youtubeLoadedId = null
+        if (::youtubeView.isInitialized) {
+            youtubeView.loadUrl("about:blank")
+            youtubeView.visibility = View.GONE
+        }
+    }
+
+    /**
+     * vc12 recovery ladder for the YouTube embed: one fresh meta
+     * re-read (the liveness flag or the id may have moved), then the
+     * unavailable panel. There is no Angelcam-style resolve for
+     * YouTube, and a second embed attempt with the same meta would
+     * fail the same way.
+     */
+    private fun onYoutubeFailed() {
+        if (gaveUp || isFinishing) return
+        releasePlayback()
+        if (!metaRefetchTried) {
+            refetchMetaAndRetry()
+        } else {
+            showErrorPanel(YOUTUBE_OFFLINE_MESSAGE)
         }
     }
 
@@ -586,22 +775,27 @@ class PlayerActivity : FragmentActivity() {
 
     // ------------------------------------------------------------- error panel
 
-    private fun showErrorPanel() {
+    private fun showErrorPanel(message: String? = null) {
         if (gaveUp) return
         gaveUp = true
         releasePlayback()
         showStatus(null)
+        if (message != null) errorTitle.text = message
         errorPanel.visibility = View.VISIBLE
     }
 
     private fun retryFromError() {
         errorPanel.visibility = View.GONE
+        errorTitle.text = getString(R.string.player_error_title)
         posterView.visibility = View.VISIBLE
         gaveUp = false
         freshResolveTried = false
         metaRefetchTried = false
         currentLink = null
-        loadLinkAndPlay()
+        // A retry re-reads the meta fresh: for a YouTube cam that just
+        // came back, the cached liveness flag would otherwise keep
+        // reporting it offline for minutes.
+        loadLinkAndPlay(allowCache = false)
     }
 
     /** The old vc3 fallback, now only on an explicit tap. */
@@ -620,6 +814,7 @@ class PlayerActivity : FragmentActivity() {
         controller?.stop()
         controller?.clearMediaItems()
         stopMjpeg()
+        stopYoutube()
     }
 
     private fun showStatus(text: String?) {

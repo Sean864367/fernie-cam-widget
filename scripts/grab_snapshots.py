@@ -13,6 +13,15 @@ Stream kinds:
              republishes; download, validate, and republish it normalized.
   mjpeg    — the camera serves a motion-JPEG stream directly; ffmpeg reads
              the first frame off the wire.
+  youtube  — the camera is a YouTube live stream (vc12). YouTube serves a
+             live thumbnail (i.ytimg.com/vi/<id>/hqdefault_live.jpg) only
+             while the stream is actually live — a dead/offline stream
+             404s (verified Dec 17, 2026 against a removed stream id) —
+             so that thumbnail is both the frame source and the liveness
+             signal: 200 -> download + normalize it like an image frame
+             and publish "youtube_live": true; 404 -> publish
+             "youtube_live": false via the failure path (previous frame
+             kept) so the app can show an honest offline state.
   hls      — a live HLS stream. A per-provider "resolver" turns the
              stream's public page/token into a fresh playlist URL:
                hdontap — playlist URL embedded in the HDOnTap stream page
@@ -45,7 +54,9 @@ vc3: <id>.json also carries the stream's current live-playback URL for the
 app's in-app player — "hls_url" + "hls_fetched_at_utc" for HLS streams
 (the Angelcam URL carries a ~2 h JWT and the HDOnTap URL is signed, so the
 app re-reads this JSON when the player opens and once more on a playback
-error), or "mjpeg_url" for the direct-MJPEG camera. A failed grab still
+error), or "mjpeg_url" for the direct-MJPEG camera. vc12: a YouTube
+stream's <id>.json carries "youtube_id" + "youtube_live" (see the youtube
+kind above). A failed grab still
 refreshes the live-URL fields of the previously published <id>.json when a
 fresh URL was resolved before the failure, so the player is not stuck with
 an expired URL just because frame extraction hiccuped.
@@ -59,6 +70,7 @@ import json
 import re
 import subprocess
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -158,16 +170,8 @@ def grab_angelcam(stream: dict, tmp_jpg: Path, live: dict) -> datetime:
 
 # ------------------------------------------------------------------- image
 
-def grab_image(stream: dict, tmp_jpg: Path, live: dict) -> datetime:
-    # Some providers (Alberta 511) 403 non-browser clients / hotlinkers:
-    # present a browser UA and the stream's own page as Referer.
-    headers = {
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
-        "Referer": stream.get("page_url", stream["source_url"]),
-    }
-    req = urllib.request.Request(stream["source_url"], headers=headers)
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        raw = resp.read()
+def normalize_still(raw: bytes, tmp_jpg: Path) -> None:
+    """Normalize downloaded still-image bytes to a validated JPEG frame."""
     tmp_src = tmp_jpg.with_suffix(".src")
     tmp_src.write_bytes(raw)
     try:
@@ -179,6 +183,53 @@ def grab_image(stream: dict, tmp_jpg: Path, live: dict) -> datetime:
         subprocess.run(cmd, check=True, timeout=60)
     finally:
         tmp_src.unlink(missing_ok=True)
+
+
+def grab_image(stream: dict, tmp_jpg: Path, live: dict) -> datetime:
+    # Some providers (Alberta 511) 403 non-browser clients / hotlinkers:
+    # present a browser UA and the stream's own page as Referer.
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
+        "Referer": stream.get("page_url", stream["source_url"]),
+    }
+    req = urllib.request.Request(stream["source_url"], headers=headers)
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        raw = resp.read()
+    normalize_still(raw, tmp_jpg)
+    return datetime.now(timezone.utc)
+
+
+# ----------------------------------------------------------------- youtube
+
+def grab_youtube(stream: dict, tmp_jpg: Path, live: dict) -> datetime:
+    video_id = stream["youtube_id"]
+    live["youtube_id"] = video_id
+    # vc12: the app plays the stream in an embedded YouTube player; this
+    # grabber only supplies the picker's/widget's frame and the liveness
+    # flag. YouTube serves hqdefault_live.jpg ONLY while the stream is
+    # live (a removed/offline stream 404s — verified Dec 17, 2026), so
+    # the thumbnail doubles as the liveness probe.
+    thumb_url = f"https://i.ytimg.com/vi/{video_id}/hqdefault_live.jpg"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
+        "Referer": stream.get("page_url", ""),
+    }
+    req = urllib.request.Request(thumb_url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            # Offline: main() merges `live` into the previously published
+            # meta on the failure path, so the app learns the stream is
+            # down (and keeps showing the last frame in the picker)
+            # instead of embedding a dead player.
+            live["youtube_live"] = False
+            raise RuntimeError(
+                "YouTube live stream offline (no live thumbnail)") from exc
+        raise
+    live["youtube_live"] = True
+    normalize_still(raw, tmp_jpg)
     return datetime.now(timezone.utc)
 
 
@@ -330,6 +381,7 @@ GRABBERS = {
     "image": grab_image,
     "mjpeg": grab_mjpeg,
     "hls": grab_hls,
+    "youtube": grab_youtube,
 }
 
 

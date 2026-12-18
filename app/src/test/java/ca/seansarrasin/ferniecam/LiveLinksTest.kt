@@ -50,6 +50,54 @@ class LiveLinksTest {
         assertEquals(LiveLinks.Kind.HLS, LiveLinks.parseLiveLink(both)?.kind)
     }
 
+    // vc12: YouTube live-stream cameras publish their video id plus the
+    // grabber's liveness probe (shape as grab_snapshots.py publishes it).
+    private val youtubeMeta = """
+        {
+          "captured_at_utc": "2026-12-17T09:15:00Z",
+          "mean_luma": 75.2,
+          "kind": "youtube",
+          "youtube_id": "MGKJlITiEZA",
+          "youtube_live": true
+        }
+    """.trimIndent()
+
+    @Test
+    fun parseLiveLink_youtube() {
+        val link = LiveLinks.parseLiveLink(youtubeMeta)
+        assertEquals(LiveLinks.Kind.YOUTUBE, link?.kind)
+        assertEquals("MGKJlITiEZA", link?.url)
+    }
+
+    @Test
+    fun parseLiveLink_hlsStillWinsOverYoutube() {
+        val both = """{"hls_url": "https://x/playlist.m3u8", "youtube_id": "MGKJlITiEZA"}"""
+        assertEquals(LiveLinks.Kind.HLS, LiveLinks.parseLiveLink(both)?.kind)
+    }
+
+    @Test
+    fun parseYoutubeLive_trueFalseAbsentMalformed() {
+        assertEquals(true, LiveLinks.parseYoutubeLive(youtubeMeta))
+        assertEquals(
+            false,
+            LiveLinks.parseYoutubeLive("""{"youtube_id": "MGKJlITiEZA", "youtube_live": false}"""),
+        )
+        assertNull(LiveLinks.parseYoutubeLive(hlsMeta))
+        assertNull(LiveLinks.parseYoutubeLive("""{"youtube_live": "true"}"""))
+        assertNull(LiveLinks.parseYoutubeLive("""{"youtube_live": null}"""))
+        assertNull(LiveLinks.parseYoutubeLive("{}"))
+    }
+
+    @Test
+    fun parseMeta_carriesYoutubeLive() {
+        assertEquals(true, LiveLinks.parseMeta(youtubeMeta).youtubeLive)
+        assertEquals(
+            false,
+            LiveLinks.parseMeta("""{"youtube_live": false}""").youtubeLive,
+        )
+        assertNull(LiveLinks.parseMeta(hlsMeta).youtubeLive)
+    }
+
     @Test
     fun parseLiveLink_absentOrMalformed() {
         assertNull(LiveLinks.parseLiveLink("""{"captured_at_utc": "2026-12-05T09:15:00Z"}"""))
