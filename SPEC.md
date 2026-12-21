@@ -739,6 +739,53 @@ playback of the embed (the IFrame player needs a real WebView) —
 Sean's install test is the final confirmation (same limitation
 class as vc1–vc11).
 
+## vc13 (1.11) — first-tap fast start (Dec 20, 2026)
+
+Sean: "I want all the links to be very responsive and turn on the
+live camera as soon as I press the camera the first time" — the
+Fernie Fox camera above all, which spent its first tap on a meta
+fetch plus an Angelcam iframe fetch (the published playlist token
+is stale almost always), and could then start playback on the
+black "loading" slate segment at the back of Angelcam's playlist
+window. Fix, all link work moved to app-open time:
+
+- MainActivity's phase-3 pre-warm now resolves the FINAL playable
+  link for every live server stream — `LiveLinkLoader.resolveLink`
+  (meta read + Angelcam fresh-playlist resolve when the published
+  link is stale) — into a new `ResolvedLinkCache` (pure logic in
+  LiveLinks.kt: `ResolvedLink`, `resolveFinalLink`,
+  `isResolvedUsable`). Trust windows: HLS follows the link's own
+  resolution time under the existing 60-minute `isHlsStale` rule;
+  MJPEG/YouTube entries live for the 10-minute cache TTL.
+- PlayerActivity plays a still-trusted cached link immediately on
+  open — zero network calls first. With no usable cached link it
+  runs the pre-vc13 fetch-then-resolve chain (and stashes the
+  result for the next open); a cached link that errors is evicted
+  and the unchanged recovery ladder revalidates it. The hero
+  preview takes the same cached links.
+- Every HLS item (fullscreen player + hero preview) is built by
+  `PlayerFactory.liveHlsItem` with a Media3 LiveConfiguration
+  pinned to the live edge (target offset 3 s, min 1 s, max 15 s —
+  `PlaybackTuning.LIVE_*_OFFSET_MS`), so playback starts at the
+  live frame instead of deep in the window on the slate segment.
+
+Verification: local unit-test run is blocked in the sandbox (the
+Gradle daemon's loopback channel is denied by the egress layer —
+the standing environment quirk), so CI is the test run, as for
+vc9–vc12: release run 50732949210 green — `gradle
+testDebugUnitTest assembleRelease` BUILD SUCCESSFUL (104 tests
+incl. 16 new ResolvedLinksTest + 1 new PlaybackTuningTest guard).
+Published APK inspected locally (aapt2): `ca.seansarrasin.ferniecam`
+**versionCode='13' versionName='1.11'**; `apksigner verify` signer
+SHA-256
+`d9e31a194760a8b445bc3dd3abdf7c224d77f8a02756a9ad59f408a3fda3f36f`
+— identical to vc5–vc12, so vc13 installs as an update. APK
+12,552,698 bytes. Prerelease tag `apk-vc13-50732949210`, asset
+`peak-cams-vc13.apk`. Remaining unprovable-from-the-sandbox item:
+on-device first-frame timing (needs Sean's Pixel) — his install
+test is the final confirmation (same limitation class as
+vc1–vc12).
+
 ## Signing
 Fresh release keystore generated for this app only, stored at
 `build-logs/ci-keystore/fernie-cam-release.jks` (chmod 600, gitignored) with its
