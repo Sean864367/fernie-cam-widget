@@ -42,6 +42,26 @@ class PlaybackTuningTest {
     }
 
     /**
+     * vc13: the live-edge offsets feed MediaItem.LiveConfiguration,
+     * whose builder requires min <= target <= max (and a non-negative
+     * floor). The target must also stay near the live edge — the
+     * whole point is that playback no longer starts deep in the
+     * playlist window on Angelcam's black slate segment.
+     */
+    @Test
+    fun liveOffsets_orderedAndNearEdge() {
+        assertTrue(PlaybackTuning.LIVE_MIN_OFFSET_MS >= 0)
+        assertTrue(
+            PlaybackTuning.LIVE_MIN_OFFSET_MS <= PlaybackTuning.LIVE_TARGET_OFFSET_MS
+        )
+        assertTrue(
+            PlaybackTuning.LIVE_TARGET_OFFSET_MS <= PlaybackTuning.LIVE_MAX_OFFSET_MS
+        )
+        assertTrue(PlaybackTuning.LIVE_TARGET_OFFSET_MS in 1..5_000)
+        assertTrue(PlaybackTuning.LIVE_MAX_OFFSET_MS <= 30_000)
+    }
+
+    /**
      * Execute the exact media3 call PlayerFactory makes. In vc9 this
      * threw IllegalArgumentException ("minBufferMs cannot be less
      * than bufferForPlaybackAfterRebufferMs") on the main thread the

@@ -16,7 +16,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
-import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -52,6 +51,12 @@ import java.util.concurrent.Executors
  * live thumbnail, so the preview picture is current even though the
  * moving video starts on tap. Cedar Bowl and Turtle Mountain ×2
  * remain still photos.
+ *
+ * vc13: the phase-3 pre-warm resolves the FINAL playable link for
+ * every live stream (Angelcam fresh-playlist resolve included) into
+ * the resolved-link cache, so the first tap on any camera starts
+ * live immediately — no meta or iframe fetch at tap time — and the
+ * hero preview reuses the same cached links.
  *
  * vc8: the picker no longer waits on the network to show anything —
  * the saved list renders first, the fresh index and thumbnails follow,
@@ -281,12 +286,21 @@ class MainActivity : ComponentActivity() {
      * the Nest camera, its playlist URL is already resolved and the
      * player goes straight to the (slow) segment chain instead of
      * spending a meta round-trip first. No players are created here.
+     *
+     * vc13: the pre-warm now resolves the FINAL playable link, not
+     * just the meta — for the Angelcam camera that includes fetching
+     * the iframe page and extracting a fresh playlist whenever the
+     * published one is stale (the extra serial round-trip that used
+     * to land on Sean's first tap). The resolved links land in
+     * LiveLinkLoader's resolved cache, and PlayerActivity plays a
+     * still-trusted one immediately, with no network work at tap
+     * time at all.
      */
     private fun prewarmLiveLinks(list: List<CamStream>) {
         for (stream in list) {
             val metaUrl = stream.metaUrl ?: continue
             if (stream.isStillPhoto) continue
-            LiveLinkLoader.fetchMeta(metaUrl)
+            LiveLinkLoader.resolveLink(metaUrl)
         }
     }
 
@@ -470,15 +484,17 @@ class MainActivity : ComponentActivity() {
         val metaUrl = stream.metaUrl ?: return // local streams: snapshot only
         val generation = previewGeneration
         executor.execute {
-            val loaded = LiveLinkLoader.fetchMeta(metaUrl, allowCache = !bypassCache)
-            var link = loaded?.info?.link
-            if (loaded != null && LiveLinks.shouldResolveFresh(loaded.info, Instant.now())) {
-                val fresh = loaded.info.iframeUrl?.let {
-                    LiveLinkLoader.resolveFreshPlaylist(it)
-                }
-                link = LiveLinks.chooseLink(link, fresh)
+            // vc13: prefer the pre-warmed resolved link (no network);
+            // resolve fully only when the cache has nothing trusted,
+            // or unconditionally when the hero refresh button asked
+            // for a bypass.
+            val resolvedLink = if (bypassCache) {
+                LiveLinkLoader.resolveLink(metaUrl, allowCache = false)
+            } else {
+                LiveLinkLoader.cachedResolvedLink(metaUrl)
+                    ?: LiveLinkLoader.resolveLink(metaUrl)
             }
-            val resolved = link
+            val resolved = resolvedLink?.link
             runOnUiThread {
                 if (isFinishing || generation != previewGeneration) return@runOnUiThread
                 if (stream.id != activeId || resolved == null) return@runOnUiThread
@@ -512,7 +528,8 @@ class MainActivity : ComponentActivity() {
                 if (generation == previewGeneration) stopPreviewPlayback()
             }
         })
-        exo.setMediaItem(MediaItem.fromUri(url))
+        // vc13: same live-edge item as the fullscreen player.
+        exo.setMediaItem(PlayerFactory.liveHlsItem(url, url))
         exo.prepare()
         exo.playWhenReady = true
     }

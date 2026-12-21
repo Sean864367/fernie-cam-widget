@@ -32,6 +32,18 @@ import java.time.Instant
  * a published youtube_live of false means the stream was down at the
  * last grab, so the player shows its offline state immediately instead
  * of embedding a dead player.
+ *
+ * vc13 adds the resolved-link layer ([ResolvedLink] /
+ * [resolveFinalLink] / [ResolvedLinkCache]): vc12 and earlier did the
+ * meta fetch — and, for Angelcam, the extra iframe fetch — at tap
+ * time, so the first tap on a camera spent seconds on network work
+ * before playback could start (Sean: "turn on the live camera as
+ * soon as I press the camera the first time"). Now MainActivity's
+ * pre-warm resolves the FINAL playable link for every live stream at
+ * app-open time and caches it; PlayerActivity plays a still-trusted
+ * cached link immediately, with zero network calls first, and only
+ * falls back to the fetch-then-resolve chain when no usable cached
+ * link exists (or the cached link errors — the recovery ladder).
  */
 object LiveLinks {
 
@@ -131,6 +143,87 @@ object LiveLinks {
      */
     fun chooseLink(published: LiveLink?, freshPlaylistUrl: String?): LiveLink? =
         if (freshPlaylistUrl != null) LiveLink(Kind.HLS, freshPlaylistUrl) else published
+
+    /**
+     * vc13: a stream's FINAL playable link, fully resolved — for
+     * Angelcam that means the fresh playlist when one was resolved,
+     * not the (usually expired) published URL — together with the
+     * meta it came from and the moment the link itself was resolved.
+     * [resolvedAt] is what the trust window ([isResolvedUsable]) is
+     * measured from for HLS: an Angelcam token dies ~2 h after the
+     * PLAYLIST was resolved, not after the app happened to cache it.
+     * [freshResolved] records whether [link] came out of a fresh
+     * iframe resolve, so the player's recovery ladder knows whether
+     * that step is still worth trying after an error.
+     */
+    data class ResolvedLink(
+        val link: LiveLink,
+        val info: MetaInfo,
+        val resolvedAt: Instant,
+        val freshResolved: Boolean,
+    )
+
+    /**
+     * vc13: fold a meta read (plus the fresh Angelcam playlist when
+     * one was fetched) into the final [ResolvedLink]; null when the
+     * meta carries no playable link at all.
+     *
+     * Resolution-time stamping:
+     * - Fresh Angelcam resolve succeeded → stamped [now].
+     * - Angelcam resolve was needed but failed → the published link,
+     *   stamped with its own (stale) fetch time, so [isResolvedUsable]
+     *   rejects it and the player keeps the pre-vc13 fetch chain.
+     * - Anything else → the published link, stamped with its published
+     *   fetch time when it has one, else [now] (a non-Angelcam HLS
+     *   link with no timestamp cannot be resolved any fresher; if it
+     *   has in fact expired, playback errors and the recovery ladder
+     *   re-reads the meta, exactly as before vc13).
+     * - MJPEG / YouTube links do not expire; stamped [now] and
+     *   governed by the cache TTL instead (see [isResolvedUsable]).
+     */
+    fun resolveFinalLink(
+        info: MetaInfo,
+        freshPlaylistUrl: String?,
+        now: Instant,
+    ): ResolvedLink? {
+        if (shouldResolveFresh(info, now)) {
+            if (freshPlaylistUrl != null) {
+                return ResolvedLink(
+                    LiveLink(Kind.HLS, freshPlaylistUrl), info, now,
+                    freshResolved = true,
+                )
+            }
+            val published = info.link ?: return null
+            return ResolvedLink(
+                published, info, info.hlsFetchedAt ?: Instant.EPOCH,
+                freshResolved = false,
+            )
+        }
+        val link = info.link ?: return null
+        val resolvedAt = when (link.kind) {
+            Kind.HLS -> info.hlsFetchedAt ?: now
+            Kind.MJPEG, Kind.YOUTUBE -> now
+        }
+        return ResolvedLink(link, info, resolvedAt, freshResolved = false)
+    }
+
+    /**
+     * vc13: whether a cached [resolved] link may be played immediately
+     * on tap, with no network work first. HLS trust follows the link's
+     * own resolution time under the existing [isHlsStale] rule
+     * (resolved ≤ 60 minutes ago). MJPEG and YouTube links carry no
+     * expiry, so their trust is the cache entry's age ([storedAt])
+     * under [ResolvedLinkCache.TTL_SECONDS]. A link outside its
+     * window is not played blind: the player runs the fetch-then-
+     * resolve chain, and a cached link that errors is revalidated by
+     * the same recovery ladder as before vc13.
+     */
+    fun isResolvedUsable(resolved: ResolvedLink, storedAt: Instant, now: Instant): Boolean =
+        when (resolved.link.kind) {
+            Kind.HLS -> !isHlsStale(resolved.resolvedAt, now)
+            Kind.MJPEG, Kind.YOUTUBE ->
+                Duration.between(storedAt, now).seconds < ResolvedLinkCache.TTL_SECONDS
+        }
 }
 
 /**
@@ -174,6 +267,56 @@ class LiveLinkCache {
     }
 
     companion object {
+        const val TTL_SECONDS = 600L
+    }
+}
+
+/**
+ * vc13: in-process cache of FINAL resolved links, keyed by meta URL
+ * like [LiveLinkCache]. MainActivity's pre-warm fills it at app-open
+ * time (see LiveLinkLoader.resolveLink); PlayerActivity reads it on
+ * open and, when [LiveLinks.isResolvedUsable] approves the entry,
+ * starts playback immediately — no meta fetch, no Angelcam iframe
+ * fetch, nothing on the network before the stream itself. A read
+ * that finds its entry outside the trust window evicts it and
+ * returns null, so a stale link is never played blind. Pure logic
+ * (no Android APIs); JVM-unit-tested.
+ */
+class ResolvedLinkCache {
+
+    private data class Entry(val resolved: LiveLinks.ResolvedLink, val storedAt: Instant)
+
+    private val entries = HashMap<String, Entry>()
+
+    @Synchronized
+    fun put(metaUrl: String, resolved: LiveLinks.ResolvedLink, now: Instant) {
+        entries[metaUrl] = Entry(resolved, now)
+    }
+
+    /** The cached resolved link, or null when absent or no longer trusted. */
+    @Synchronized
+    fun get(metaUrl: String, now: Instant): LiveLinks.ResolvedLink? {
+        val entry = entries[metaUrl] ?: return null
+        if (!LiveLinks.isResolvedUsable(entry.resolved, entry.storedAt, now)) {
+            entries.remove(metaUrl)
+            return null
+        }
+        return entry.resolved
+    }
+
+    /** Drop one entry (the player does this when a cached link errors). */
+    @Synchronized
+    fun remove(metaUrl: String) {
+        entries.remove(metaUrl)
+    }
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
+
+    companion object {
+        /** Trust window for the non-expiring link kinds (MJPEG, YouTube). */
         const val TTL_SECONDS = 600L
     }
 }

@@ -16,6 +16,14 @@ import java.time.Instant
  * instead of paying a cold meta fetch before playback can even start.
  * Callers that must re-read the meta (the player's error recovery)
  * pass allowCache = false; a fresh read replaces the cached entry.
+ *
+ * vc13: [resolveLink] runs the WHOLE resolution — meta read plus the
+ * Angelcam fresh-playlist resolve when the published link is stale —
+ * and caches the final link in [resolvedCache]. MainActivity's
+ * pre-warm calls it for every live stream at app-open time, so by
+ * the time Sean taps a camera the playable link is already sitting
+ * in the cache and PlayerActivity starts with zero network calls
+ * (see [cachedResolvedLink]).
  */
 object LiveLinkLoader {
 
@@ -50,5 +58,37 @@ object LiveLinkLoader {
         val html = SnapshotFetcher.download(iframeUrl)
             ?.toString(Charsets.UTF_8) ?: return null
         return AngelcamResolver.extractPlaylistUrl(html)
+    }
+
+    /** vc13: process-wide cache of final resolved links (pre-warm target). */
+    val resolvedCache = ResolvedLinkCache()
+
+    /**
+     * vc13: the pre-resolved final link for a stream when one is
+     * cached and still inside its trust window; null otherwise. Pure
+     * cache read — no network I/O, safe on the main thread.
+     */
+    fun cachedResolvedLink(metaUrl: String): LiveLinks.ResolvedLink? =
+        resolvedCache.get(metaUrl, Instant.now())
+
+    /**
+     * vc13: full link resolution for one stream — read the meta (the
+     * meta cache is honoured unless [allowCache] is false), resolve a
+     * fresh Angelcam playlist when the published link is stale, fold
+     * the result into the final link and cache it in [resolvedCache].
+     * Null when the meta cannot be read or carries no playable link.
+     * Blocking network I/O — call off the main thread.
+     */
+    fun resolveLink(metaUrl: String, allowCache: Boolean = true): LiveLinks.ResolvedLink? {
+        val loaded = fetchMeta(metaUrl, allowCache = allowCache) ?: return null
+        val now = Instant.now()
+        val fresh = if (LiveLinks.shouldResolveFresh(loaded.info, now)) {
+            loaded.info.iframeUrl?.let { resolveFreshPlaylist(it) }
+        } else {
+            null
+        }
+        val resolved = LiveLinks.resolveFinalLink(loaded.info, fresh, now) ?: return null
+        resolvedCache.put(metaUrl, resolved, now)
+        return resolved
     }
 }

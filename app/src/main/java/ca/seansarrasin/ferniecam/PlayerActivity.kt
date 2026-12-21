@@ -24,7 +24,6 @@ import androidx.mediarouter.app.MediaRouteButton
 import androidx.media3.cast.MediaRouteButtonFactory
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -93,6 +92,19 @@ import kotlin.math.abs
  * the photo treatment like MJPEG: the Default Media Receiver cannot
  * host a web embed, so the TV shows the camera's latest snapshot —
  * which for these cams is YouTube's current live thumbnail.
+ *
+ * vc13 (first-tap fast start): MainActivity's pre-warm now resolves
+ * the FINAL playable link for every live stream at app-open time —
+ * including the Angelcam fresh-playlist resolve — into
+ * LiveLinkLoader's resolved cache. On open, a cached link still
+ * inside its trust window (see LiveLinks.isResolvedUsable) starts
+ * playback immediately with zero network calls first; the meta
+ * fetch-then-resolve chain below runs only when no usable cached
+ * link exists, and the recovery ladder still revalidates a cached
+ * link that errors (evicting it first). HLS items are built by
+ * PlayerFactory.liveHlsItem, which pins playback to the live edge —
+ * vc12 and earlier could start an Angelcam stream on the black
+ * "loading" slate segment at the back of its playlist window.
  */
 @OptIn(UnstableApi::class)
 class PlayerActivity : FragmentActivity() {
@@ -456,23 +468,48 @@ class PlayerActivity : FragmentActivity() {
             showErrorPanel()
             return
         }
+        // vc13 fast path: a link the pre-warm (or an earlier play)
+        // already resolved and that is still inside its trust window
+        // plays immediately — no meta fetch, no Angelcam iframe
+        // fetch, nothing on the network before the stream itself. If
+        // it errors, onPlaybackFailed evicts it and the recovery
+        // ladder revalidates as before.
+        if (allowCache) {
+            LiveLinkLoader.cachedResolvedLink(meta)?.let { resolved ->
+                metaInfo = resolved.info
+                freshResolveTried = resolved.freshResolved
+                startPlayback(resolved.link)
+                return
+            }
+        }
         showStatus("Loading live stream…")
         executor.execute {
             val loaded = LiveLinkLoader.fetchMeta(meta, allowCache = allowCache)
             var link = loaded?.info?.link
             var freshTried = false
+            var freshUrl: String? = null
             if (loaded != null && LiveLinks.shouldResolveFresh(loaded.info, Instant.now())) {
                 freshTried = true
-                val fresh = loaded.info.iframeUrl?.let {
+                freshUrl = loaded.info.iframeUrl?.let {
                     LiveLinkLoader.resolveFreshPlaylist(it)
                 }
-                link = LiveLinks.chooseLink(link, fresh)
+                link = LiveLinks.chooseLink(link, freshUrl)
             }
             runOnUiThread {
                 if (isFinishing || gaveUp) return@runOnUiThread
                 if (loaded != null) metaInfo = loaded.info
                 freshResolveTried = freshTried
-                if (link == null) showErrorPanel() else startPlayback(link)
+                if (link == null) {
+                    showErrorPanel()
+                } else {
+                    // vc13: stash the resolved link so the next open
+                    // of this camera takes the fast path above.
+                    if (loaded != null) {
+                        LiveLinks.resolveFinalLink(loaded.info, freshUrl, Instant.now())
+                            ?.let { LiveLinkLoader.resolvedCache.put(meta, it, Instant.now()) }
+                    }
+                    startPlayback(link)
+                }
             }
         }
     }
@@ -522,12 +559,8 @@ class PlayerActivity : FragmentActivity() {
         val c = controller ?: return // applied when the controller connects
         val wantId = CastMedia.videoMediaId(streamId)
         if (c.mediaItemCount == 0 || c.currentMediaItem?.mediaId != wantId) {
-            val item = MediaItem.Builder()
-                .setUri(url)
-                .setMediaId(wantId)
-                .setMimeType(MimeTypes.APPLICATION_M3U8)
-                .build()
-            c.setMediaItem(item)
+            // vc13: live-edge item (see PlayerFactory.liveHlsItem).
+            c.setMediaItem(PlayerFactory.liveHlsItem(url, wantId))
             c.prepare()
         }
         c.playWhenReady = true
@@ -667,6 +700,9 @@ class PlayerActivity : FragmentActivity() {
     private fun onYoutubeFailed() {
         if (gaveUp || isFinishing) return
         releasePlayback()
+        // vc13: same eviction as onPlaybackFailed — a link whose
+        // playback just failed leaves the resolved cache.
+        metaUrl?.let { LiveLinkLoader.resolvedCache.remove(it) }
         if (!metaRefetchTried) {
             refetchMetaAndRetry()
         } else {
@@ -736,6 +772,10 @@ class PlayerActivity : FragmentActivity() {
     private fun onPlaybackFailed() {
         if (gaveUp || isFinishing) return
         releasePlayback()
+        // vc13: whatever link just failed must not be handed to the
+        // next open as a trusted cached link — drop it; the ladder
+        // below (and the next pre-warm) re-resolves from scratch.
+        metaUrl?.let { LiveLinkLoader.resolvedCache.remove(it) }
         val iframe = metaInfo?.iframeUrl
         if (iframe != null && !freshResolveTried) {
             freshResolveTried = true

@@ -32,4 +32,22 @@ object PlaybackTuning {
     const val MAX_BUFFER_MS = 20_000
     const val BUFFER_FOR_PLAYBACK_MS = 500
     const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2_500
+
+    /**
+     * vc13: Media3 LiveConfiguration offsets for every HLS item (see
+     * PlayerFactory.liveHlsItem). Without an explicit configuration
+     * ExoPlayer starts a live stream well back in the playlist
+     * window — for Angelcam that is its black "loading" slate segment
+     * (the real frame sits ~14 s into the window), which is exactly
+     * the "doesn't start live right away" Sean reported. A 3 s target
+     * offset pins playback to roughly one segment behind the live
+     * edge; the 1 s floor keeps it from chasing the very edge, and
+     * the 15 s ceiling makes a stalled player jump forward to live
+     * instead of grinding through stale segments. Ordering invariant
+     * (media3 requires it): MIN <= TARGET <= MAX, pinned by
+     * PlaybackTuningTest.
+     */
+    const val LIVE_TARGET_OFFSET_MS = 3_000L
+    const val LIVE_MIN_OFFSET_MS = 1_000L
+    const val LIVE_MAX_OFFSET_MS = 15_000L
 }
