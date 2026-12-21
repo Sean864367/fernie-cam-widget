@@ -30,26 +30,27 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/fernie-cam-release.jks"
           test -s "$RUNNER_TEMP/fernie-cam-release.jks"
 
-      - name: Unit tests + signed release APK
+      - name: Unit tests + signed release APK and AAB
         env:
           FERNIE_KEYSTORE_PATH: ${{ runner.temp }}/fernie-cam-release.jks
           FERNIE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           FERNIE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           FERNIE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: gradle testDebugUnitTest assembleRelease --console=plain
+        run: gradle testDebugUnitTest assembleRelease bundleRelease --console=plain
 
-      - name: Stage APK
+      - name: Stage APK and AAB
         run: |
           cp app/build/outputs/apk/release/app-release.apk "peak-cams-vc14.apk"
-          ls -la peak-cams-vc14.apk
+          cp app/build/outputs/bundle/release/app-release.aab "peak-cams-vc14.aab"
+          ls -la peak-cams-vc14.apk peak-cams-vc14.aab
 
-      - name: Publish prerelease with APK asset
+      - name: Publish prerelease with APK and AAB assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="apk-vc14-${{ github.run_id }}"
           gh release create "$TAG" --prerelease \
             --title "Peak Cams vc14 (${{ github.run_id }})" \
-            --notes "Signed release APK, vc14 (versionName 1.12) — FIX: pressing a live camera now goes live. Tapping any live camera row (Fernie Fox Hotel above all) opens its live player immediately and makes it the widget/wallpaper camera; before, the row press only selected the camera and only the small LIVE badge or hero picture opened the live view. Still-photo and added-by-you cameras still tap to select. The hero preview also no longer restarts while the same camera is connecting, and if a preview link fails it is discarded and retried once with a fresh link instead of silently falling back to the snapshot. Everything else is vc13 unchanged — same cameras, groups, Favourites, Settings and Chromecast, installing over vc13. Sideload on the Pixel: download peak-cams-vc14.apk, open it, allow install when prompted." \
-            peak-cams-vc14.apk
+            --notes "Signed release APK, vc14 (versionName 1.12) — FIX: pressing a live camera now goes live. Tapping any live camera row (Fernie Fox Hotel above all) opens its live player immediately and makes it the widget/wallpaper camera; before, the row press only selected the camera and only the small LIVE badge or hero picture opened the live view. Still-photo and added-by-you cameras still tap to select. The hero preview also no longer restarts while the same camera is connecting, and if a preview link fails it is discarded and retried once with a fresh link instead of silently falling back to the snapshot. Everything else is vc13 unchanged — same cameras, groups, Favourites, Settings and Chromecast, installing over vc13. Sideload on the Pixel: download peak-cams-vc14.apk, open it, allow install when prompted. This release also carries peak-cams-vc14.aab — the identical build as an Android App Bundle, signed with the same release key, for upload to Google Play's internal testing track (the AAB is not sideloadable; use the APK for that)." \
+            peak-cams-vc14.apk peak-cams-vc14.aab
           echo "Published $TAG"
