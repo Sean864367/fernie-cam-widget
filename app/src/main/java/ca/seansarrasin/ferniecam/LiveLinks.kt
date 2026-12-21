@@ -224,6 +224,39 @@ object LiveLinks {
             Kind.MJPEG, Kind.YOUTUBE ->
                 Duration.between(storedAt, now).seconds < ResolvedLinkCache.TTL_SECONDS
         }
+
+    /**
+     * vc14: whether the picker hero preview must (re)start for
+     * [requestedId]. Reloads render the list in phases and each phase
+     * used to restart the preview, killing a Fox/Angelcam preview
+     * that was still connecting (its iframe resolve + 6 s segments
+     * make it the slowest starter) and putting the snapshot back on
+     * top — pressing the camera looked like it never went live. A
+     * preview already running or connecting for the same camera is
+     * left alone; a different camera, no preview, or an explicit
+     * bypass (hero refresh / error retry) restarts it.
+     */
+    fun previewRestartNeeded(
+        currentPreviewId: String?,
+        requestedId: String,
+        bypassCache: Boolean,
+    ): Boolean = bypassCache || currentPreviewId != requestedId
+
+    /** vc14: automatic hero-preview recovery attempts after an error. */
+    const val MAX_PREVIEW_RETRIES = 1
+
+    /**
+     * vc14: whether a failed hero preview may retry once with a
+     * freshly resolved link. Before vc14 a preview error silently
+     * restored the snapshot and kept the failed link in the resolved
+     * cache — trusted for up to 60 minutes — so every later press
+     * replayed the same bad Angelcam link and failed the same way,
+     * while the fullscreen player (which evicts + re-resolves)
+     * recovered. The preview now evicts and retries exactly once,
+     * then falls back to the snapshot as before.
+     */
+    fun previewRetryAllowed(retriesSoFar: Int): Boolean =
+        retriesSoFar < MAX_PREVIEW_RETRIES
 }
 
 /**

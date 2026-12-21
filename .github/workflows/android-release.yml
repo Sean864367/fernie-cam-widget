@@ -40,16 +40,16 @@ jobs:
 
       - name: Stage APK
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "peak-cams-vc13.apk"
-          ls -la peak-cams-vc13.apk
+          cp app/build/outputs/apk/release/app-release.apk "peak-cams-vc14.apk"
+          ls -la peak-cams-vc14.apk
 
       - name: Publish prerelease with APK asset
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="apk-vc13-${{ github.run_id }}"
+          TAG="apk-vc14-${{ github.run_id }}"
           gh release create "$TAG" --prerelease \
-            --title "Peak Cams vc13 (${{ github.run_id }})" \
-            --notes "Signed release APK, vc13 (versionName 1.11) — NEW: instant live start. Every camera's playable link is now fully resolved when the app opens (for the Fernie Fox camera that includes fetching a fresh Angelcam playlist up front, instead of making the first tap wait on it), so tapping any camera starts the live video immediately with no loading detour. Live streams also start at the live edge now, so the Fernie Fox picture no longer opens on the black loading slate Angelcam puts at the back of its playlist. If a pre-resolved link ever fails, the player quietly re-checks it exactly as before. Everything else is vc12 unchanged — same cameras (Fernie Fox, Pass Powderkeg, Fernie Golf, Lethbridge Water Tower, Whoop-Up Drive, Fernie Alpine Griz / Lizard Bowl / White Pass and St. Eugene live; Cedar Bowl and Turtle Mountain still photos), groups, Favourites, Settings and Chromecast, installing over vc12. Sideload on the Pixel: download peak-cams-vc13.apk, open it, allow install when prompted." \
-            peak-cams-vc13.apk
+            --title "Peak Cams vc14 (${{ github.run_id }})" \
+            --notes "Signed release APK, vc14 (versionName 1.12) — FIX: pressing a live camera now goes live. Tapping any live camera row (Fernie Fox Hotel above all) opens its live player immediately and makes it the widget/wallpaper camera; before, the row press only selected the camera and only the small LIVE badge or hero picture opened the live view. Still-photo and added-by-you cameras still tap to select. The hero preview also no longer restarts while the same camera is connecting, and if a preview link fails it is discarded and retried once with a fresh link instead of silently falling back to the snapshot. Everything else is vc13 unchanged — same cameras, groups, Favourites, Settings and Chromecast, installing over vc13. Sideload on the Pixel: download peak-cams-vc14.apk, open it, allow install when prompted." \
+            peak-cams-vc14.apk
           echo "Published $TAG"

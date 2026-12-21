@@ -246,4 +246,34 @@ class ResolvedLinksTest {
         cache.clear()
         assertNull(cache.get(metaA, t0))
     }
+
+    // ------------------------------------------------- vc14 preview policy
+
+    @Test
+    fun previewRestart_sameCameraConnecting_leftAlone() {
+        // Reload phases re-render the list; restarting the same
+        // camera's preview killed the slow-connecting Fox preview
+        // before its first frame and restored the snapshot.
+        assertFalse(LiveLinks.previewRestartNeeded("fernie-fox", "fernie-fox", false))
+    }
+
+    @Test
+    fun previewRestart_differentOrNoCamera_restarts() {
+        assertTrue(LiveLinks.previewRestartNeeded("fernie-fox", "fernie-golf", false))
+        assertTrue(LiveLinks.previewRestartNeeded(null, "fernie-fox", false))
+    }
+
+    @Test
+    fun previewRestart_bypass_alwaysRestarts() {
+        // Hero refresh and the error retry must restart even the
+        // same camera's preview.
+        assertTrue(LiveLinks.previewRestartNeeded("fernie-fox", "fernie-fox", true))
+    }
+
+    @Test
+    fun previewRetry_exactlyOnce() {
+        assertTrue(LiveLinks.previewRetryAllowed(0))
+        assertFalse(LiveLinks.previewRetryAllowed(1))
+        assertFalse(LiveLinks.previewRetryAllowed(2))
+    }
 }

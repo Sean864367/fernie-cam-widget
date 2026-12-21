@@ -185,6 +185,30 @@ object Streams {
     fun resolveActive(streams: List<CamStream>, activeId: String?): CamStream? =
         streams.firstOrNull { it.id == activeId } ?: streams.firstOrNull()
 
+    /** What pressing a camera's row in the picker does (vc14). */
+    enum class RowTapAction { OPEN_LIVE_PLAYER, SELECT_ONLY }
+
+    /**
+     * vc14 (Sean, Dec 21, 2026: the Fernie Fox Hotel camera "is still
+     * not going to the live version when I press the tab"): pressing a
+     * live camera's row opens its live player immediately — vc13 made
+     * the player start fast but left the row press as select-only, so
+     * the press itself never went live; only the small LIVE badge and
+     * the hero picture opened the player. Still-photo cameras keep
+     * select-only (they have no live video to open — vc7 honest
+     * labelling; their badge/hero still opens the source page), and
+     * user-added local streams keep select-only (no server meta, so
+     * no in-app player; selecting one for the widget must stay
+     * possible). The caller still makes the pressed camera the
+     * widget/wallpaper camera before opening the player.
+     */
+    fun rowTapAction(stream: CamStream): RowTapAction =
+        if (!stream.isStillPhoto && stream.metaUrl != null) {
+            RowTapAction.OPEN_LIVE_PLAYER
+        } else {
+            RowTapAction.SELECT_ONLY
+        }
+
     // ------------------------------------------------------------ local store
     // Local streams persist as one line each: id \t name \t url
     // (tabs/newlines in user input are flattened on save).

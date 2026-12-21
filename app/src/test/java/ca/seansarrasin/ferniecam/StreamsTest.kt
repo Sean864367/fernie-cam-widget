@@ -376,4 +376,55 @@ class StreamsTest {
         assertEquals(true, result.freshFailed)
         assertEquals(Streams.DEFAULT_SERVER_STREAMS, result.streams)
     }
+
+    // ---------------------------------------------------- vc14 row tap
+
+    private fun rowStream(kind: String, metaUrl: String?) = CamStream(
+        id = "cam-$kind",
+        name = "Cam $kind",
+        pageUrl = "https://example.com/",
+        imageUrl = "https://example.com/cam.jpg",
+        metaUrl = metaUrl,
+        removable = metaUrl == null,
+        kind = kind,
+    )
+
+    @Test
+    fun rowTap_liveServerCameras_openLivePlayer() {
+        // Sean, Dec 21, 2026: pressing the Fernie Fox Hotel camera
+        // must go to the live version. Every live server kind does.
+        for (kind in listOf("angelcam", "hls", "mjpeg", "youtube", "live")) {
+            assertEquals(
+                kind,
+                Streams.RowTapAction.OPEN_LIVE_PLAYER,
+                Streams.rowTapAction(rowStream(kind, "https://example.com/cam.json")),
+            )
+        }
+        assertEquals(
+            Streams.RowTapAction.OPEN_LIVE_PLAYER,
+            Streams.rowTapAction(Streams.DEFAULT_SERVER_STREAMS[0]),
+        )
+    }
+
+    @Test
+    fun rowTap_stillPhoto_selectOnly() {
+        // Stills have no live video to open (vc7); the press selects
+        // them for the widget/wallpaper instead.
+        assertEquals(
+            Streams.RowTapAction.SELECT_ONLY,
+            Streams.rowTapAction(
+                rowStream(CamStream.KIND_IMAGE, "https://example.com/cam.json")
+            ),
+        )
+    }
+
+    @Test
+    fun rowTap_localStream_selectOnly() {
+        // User-added streams have no server meta / in-app player;
+        // selecting one for the widget must stay possible.
+        assertEquals(
+            Streams.RowTapAction.SELECT_ONLY,
+            Streams.rowTapAction(rowStream(CamStream.KIND_LIVE, null)),
+        )
+    }
 }

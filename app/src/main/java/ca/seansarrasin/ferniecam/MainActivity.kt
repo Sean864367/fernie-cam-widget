@@ -58,6 +58,18 @@ import java.util.concurrent.Executors
  * live immediately — no meta or iframe fetch at tap time — and the
  * hero preview reuses the same cached links.
  *
+ * vc14 (Sean, Dec 21, 2026: the Fernie Fox Hotel camera "is still
+ * not going to the live version when I press the tab"): pressing a
+ * live camera's row now opens its live player immediately (and
+ * makes it the widget/wallpaper camera) — vc13 sped up the player
+ * but the row press itself only selected the camera, so the press
+ * never went live. Still-photo and user-added rows stay
+ * select-only (see Streams.rowTapAction). The hero preview also
+ * stops restarting on every reload phase for the same camera, and
+ * a preview error now evicts the failed cached link and retries
+ * once with a fresh resolve instead of silently restoring the
+ * snapshot and replaying the same bad link on every press.
+ *
  * vc8: the picker no longer waits on the network to show anything —
  * the saved list renders first, the fresh index and thumbnails follow,
  * and a failed refresh shows an error bar with Retry instead of the
@@ -118,6 +130,12 @@ class MainActivity : ComponentActivity() {
 
     private var previewExo: ExoPlayer? = null
     private var previewStreamer: MjpegStreamer? = null
+
+    /** vc14: camera the hero preview is running/connecting for, if any. */
+    private var previewStreamId: String? = null
+
+    /** vc14: automatic preview recovery attempts for the current preview. */
+    private var previewRetries = 0
 
     /** Bumped on every preview stop/start; stale async work checks it. */
     private var previewGeneration = 0
@@ -405,7 +423,7 @@ class MainActivity : ComponentActivity() {
         fav.setOnClickListener { toggleFavourite(stream) }
         remove.visibility = if (stream.removable) View.VISIBLE else View.GONE
         remove.setOnClickListener { removeStream(stream) }
-        view.setOnClickListener { selectStream(stream) }
+        view.setOnClickListener { onRowTap(stream) }
         return view
     }
 
@@ -478,10 +496,23 @@ class MainActivity : ComponentActivity() {
      * failure — the preview is best-effort and never blocks the picker.
      * With [bypassCache] the meta is re-read fresh (hero refresh button).
      */
-    private fun startPreviewPlayback(stream: CamStream, bypassCache: Boolean = false) {
+    private fun startPreviewPlayback(
+        stream: CamStream,
+        bypassCache: Boolean = false,
+        isRetry: Boolean = false,
+    ) {
+        // vc14: a preview already running/connecting for this camera
+        // is left alone — reload phases render the list repeatedly
+        // and restarting killed the slow-connecting Fox preview
+        // before its first frame, restoring the snapshot.
+        if (!LiveLinks.previewRestartNeeded(previewStreamId, stream.id, bypassCache)) {
+            return
+        }
+        if (!isRetry && (bypassCache || stream.id != previewStreamId)) previewRetries = 0
         stopPreviewPlayback()
         if (stream.isStillPhoto) return // stills have no live video to preview
         val metaUrl = stream.metaUrl ?: return // local streams: snapshot only
+        previewStreamId = stream.id
         val generation = previewGeneration
         executor.execute {
             // vc13: prefer the pre-warmed resolved link (no network);
@@ -497,23 +528,47 @@ class MainActivity : ComponentActivity() {
             val resolved = resolvedLink?.link
             runOnUiThread {
                 if (isFinishing || generation != previewGeneration) return@runOnUiThread
-                if (stream.id != activeId || resolved == null) return@runOnUiThread
+                if (stream.id != activeId || resolved == null) {
+                    if (resolved == null) onPreviewFailed(stream, generation)
+                    return@runOnUiThread
+                }
                 when (resolved.kind) {
-                    LiveLinks.Kind.HLS -> startPreviewHls(resolved.url, generation)
-                    LiveLinks.Kind.MJPEG -> startPreviewMjpeg(resolved.url, generation)
+                    LiveLinks.Kind.HLS -> startPreviewHls(stream, resolved.url, generation)
+                    LiveLinks.Kind.MJPEG -> startPreviewMjpeg(stream, resolved.url, generation)
                     LiveLinks.Kind.YOUTUBE -> {
                         // vc12: no inline WebView embed in the picker —
                         // the hero keeps showing the snapshot, which for
                         // a YouTube cam IS the stream's current live
                         // thumbnail (grabbed server-side). The full live
                         // video plays in PlayerActivity on tap.
+                        previewStreamId = null
                     }
                 }
             }
         }
     }
 
-    private fun startPreviewHls(url: String, generation: Int) {
+    /**
+     * vc14: hero-preview recovery. A failed preview evicts the link
+     * that just failed (it must not stay trusted in the resolved
+     * cache and poison every later press) and retries once with a
+     * fresh, uncached resolve — the same evict-and-revalidate the
+     * fullscreen player's ladder always did. After that the snapshot
+     * returns, as before vc14.
+     */
+    private fun onPreviewFailed(stream: CamStream, generation: Int) {
+        if (generation != previewGeneration || isFinishing) return
+        if (stream.id != activeId) return
+        stream.metaUrl?.let { LiveLinkLoader.resolvedCache.remove(it) }
+        if (LiveLinks.previewRetryAllowed(previewRetries)) {
+            previewRetries++
+            startPreviewPlayback(stream, bypassCache = true, isRetry = true)
+        } else {
+            stopPreviewPlayback()
+        }
+    }
+
+    private fun startPreviewHls(stream: CamStream, url: String, generation: Int) {
         val exo = PlayerFactory.tunedPlayer(this)
         previewExo = exo
         previewPlayer.player = exo
@@ -525,7 +580,7 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (generation == previewGeneration) stopPreviewPlayback()
+                onPreviewFailed(stream, generation)
             }
         })
         // vc13: same live-edge item as the fullscreen player.
@@ -534,7 +589,7 @@ class MainActivity : ComponentActivity() {
         exo.playWhenReady = true
     }
 
-    private fun startPreviewMjpeg(url: String, generation: Int) {
+    private fun startPreviewMjpeg(stream: CamStream, url: String, generation: Int) {
         val streamer = MjpegStreamer(
             url = url,
             onFrame = { bmp ->
@@ -548,9 +603,7 @@ class MainActivity : ComponentActivity() {
                 }
             },
             onError = {
-                runOnUiThread {
-                    if (generation == previewGeneration) stopPreviewPlayback()
-                }
+                runOnUiThread { onPreviewFailed(stream, generation) }
             },
         )
         previewStreamer = streamer
@@ -560,6 +613,7 @@ class MainActivity : ComponentActivity() {
     /** Stop preview playback and put the snapshot back on top. */
     private fun stopPreviewPlayback() {
         previewGeneration++
+        previewStreamId = null
         previewExo?.release()
         previewExo = null
         previewStreamer?.stop()
@@ -570,6 +624,30 @@ class MainActivity : ComponentActivity() {
         }
         if (::previewMjpeg.isInitialized) previewMjpeg.visibility = View.GONE
         if (::preview.isInitialized) preview.visibility = View.VISIBLE
+    }
+
+    /**
+     * vc14: pressing a camera row. A live camera goes live
+     * immediately — it becomes the widget/wallpaper camera and its
+     * player opens (the pre-warmed link starts it with no network
+     * detour). Still-photo and user-added cameras stay select-only.
+     */
+    private fun onRowTap(stream: CamStream) {
+        when (Streams.rowTapAction(stream)) {
+            Streams.RowTapAction.OPEN_LIVE_PLAYER -> {
+                makeActive(stream)
+                playOrOpen(stream)
+            }
+            Streams.RowTapAction.SELECT_ONLY -> selectStream(stream)
+        }
+    }
+
+    /** Make [stream] the widget/wallpaper camera without a reload. */
+    private fun makeActive(stream: CamStream) {
+        StreamPrefs.setActiveId(this, stream.id)
+        activeId = stream.id
+        renderRows()
+        FernieCamWidgetProvider.requestUpdate(this)
     }
 
     private fun selectStream(stream: CamStream) {

@@ -786,6 +786,53 @@ on-device first-frame timing (needs Sean's Pixel) — his install
 test is the final confirmation (same limitation class as
 vc1–vc12).
 
+## vc14 (1.12) — pressing a live camera goes live (Dec 21, 2026)
+
+Sean, Dec 21, 2026 09:27 Alberta: "The Foscam hotel camera is still
+not going to the live version when I press the tab" — in vc13,
+despite the Dec 20 fast-start fix. (The hotel camera is
+`fernie-fox`, the Fernie Fox Hotel Angelcam feed; it is the app's
+only hotel camera.) Diagnosis, grounded in the vc13 code:
+
+- **The row press never opened the live player.** `buildRow` wired
+  the row click to `selectStream` (make it the widget/wallpaper
+  camera + reload); only the small LIVE badge and the hero picture
+  called `playOrOpen`. vc13 made the player start instantly once
+  opened, but pressing the camera itself still only selected it —
+  so the press Sean described never went live.
+- **The hero preview could silently stay on the snapshot.** A
+  preview playback error called `stopPreviewPlayback` and restored
+  the snapshot, without evicting the failed link from the vc13
+  resolved cache (trusted up to 60 minutes) and without retrying —
+  every later press replayed the same bad Angelcam link. The
+  fullscreen player already evicted + re-resolved; the preview did
+  not. Reload phases also restarted the same camera's preview
+  repeatedly, killing the slow-connecting Fox preview (Angelcam
+  iframe resolve + 6 s segments) before its first frame.
+- **The source itself was live when checked Dec 21, 2026 ~16:31
+  UTC:** the published meta (captured 16:10 UTC, mean luma 122)
+  and a fresh Angelcam iframe resolve both returned a healthy
+  playlist — 3 segments × 6 s, all labelled `video`, no slate, no
+  EXT-X-PROGRAM-DATE-TIME, media sequence advancing every fetch,
+  newest segment (1.26 MB) downloading in ~1.7 s. So this was an
+  app-side press/preview bug, not a dead feed that morning.
+
+Fix:
+
+- Pressing a live camera's row opens its live player immediately
+  and makes it the widget/wallpaper camera (`Streams.rowTapAction`
+  + `MainActivity.onRowTap`). Still-photo rows stay select-only
+  (no live video — vc7) and user-added rows stay select-only (no
+  server meta/player; widget selection must stay possible). The
+  picker hint text says so.
+- The hero preview is not restarted while the same camera is
+  already running/connecting (`LiveLinks.previewRestartNeeded`);
+  hero refresh and error retry still force a restart.
+- A preview error (or a failed link resolve) evicts the failed
+  cached link and retries exactly once with a fresh uncached
+  resolve (`LiveLinks.previewRetryAllowed`), then falls back to
+  the snapshot as before.
+
 ## Signing
 Fresh release keystore generated for this app only, stored at
 `build-logs/ci-keystore/fernie-cam-release.jks` (chmod 600, gitignored) with its
