@@ -5,14 +5,14 @@ plugins {
 
 android {
     namespace = "ca.seansarrasin.ferniecam"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "ca.seansarrasin.ferniecam"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 14
-        versionName = "1.12"
+        targetSdk = 36
+        versionCode = 15
+        versionName = "1.13"
     }
 
     signingConfigs {

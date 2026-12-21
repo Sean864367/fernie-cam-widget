@@ -40,17 +40,17 @@ jobs:
 
       - name: Stage APK and AAB
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "peak-cams-vc14.apk"
-          cp app/build/outputs/bundle/release/app-release.aab "peak-cams-vc14.aab"
-          ls -la peak-cams-vc14.apk peak-cams-vc14.aab
+          cp app/build/outputs/apk/release/app-release.apk "peak-cams-vc15.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "peak-cams-vc15.aab"
+          ls -la peak-cams-vc15.apk peak-cams-vc15.aab
 
       - name: Publish prerelease with APK and AAB assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="apk-vc14-${{ github.run_id }}"
+          TAG="apk-vc15-${{ github.run_id }}"
           gh release create "$TAG" --prerelease \
-            --title "Peak Cams vc14 (${{ github.run_id }})" \
-            --notes "Signed release APK, vc14 (versionName 1.12) — FIX: pressing a live camera now goes live. Tapping any live camera row (Fernie Fox Hotel above all) opens its live player immediately and makes it the widget/wallpaper camera; before, the row press only selected the camera and only the small LIVE badge or hero picture opened the live view. Still-photo and added-by-you cameras still tap to select. The hero preview also no longer restarts while the same camera is connecting, and if a preview link fails it is discarded and retried once with a fresh link instead of silently falling back to the snapshot. Everything else is vc13 unchanged — same cameras, groups, Favourites, Settings and Chromecast, installing over vc13. Sideload on the Pixel: download peak-cams-vc14.apk, open it, allow install when prompted. This release also carries peak-cams-vc14.aab — the identical build as an Android App Bundle, signed with the same release key, for upload to Google Play's internal testing track (the AAB is not sideloadable; use the APK for that)." \
-            peak-cams-vc14.apk peak-cams-vc14.aab
+            --title "Peak Cams vc15 (${{ github.run_id }})" \
+            --notes "Signed release APK, vc15 (versionName 1.13) — rebuilt targeting Android API 36 (compileSdk/targetSdk 36, minSdk unchanged at 26), as Google Play now requires target API 36+ for new uploads; vc14 targeted API 35 and Play blocked its internal-track rollout. No app behaviour changes from vc14 — same cameras, groups, Favourites, Settings and Chromecast, same row-press-goes-live fix, installing over vc14. Sideload on the Pixel: download peak-cams-vc15.apk, open it, allow install when prompted. This release also carries peak-cams-vc15.aab — the identical build as an Android App Bundle, signed with the same release key, for upload to Google Play's internal testing track (the AAB is not sideloadable; use the APK for that)." \
+            peak-cams-vc15.apk peak-cams-vc15.aab
           echo "Published $TAG"
