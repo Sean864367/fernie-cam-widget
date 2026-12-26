@@ -877,6 +877,27 @@ wider screen — fullscreen in name only.
   portrait / undefined / square / out-of-range values → standard;
   isChange truth table; cutout extension only in fullscreen).
 
+Verification (Dec 25, 2026): local Gradle is not viable in the
+sandbox (no JDK on PATH; the daemon loopback block stands), so CI
+is the test route as for vc9–vc15. CI release run 51895312663
+green — `gradle testDebugUnitTest assembleRelease bundleRelease`
+**BUILD SUCCESSFUL in 55 s**, `gh run watch` exit 0: **118/118 unit
+tests** pass (111 vc15 suite + 7 new PlayerOrientationTest; the
+Gradle test task fails the build on any failure). Published APK
+inspected locally: `aapt2 dump badging` →
+`ca.seansarrasin.ferniecam` **versionCode='16'
+versionName='1.14'**, minSdk 26 / targetSdk 36; `apksigner
+verify` exit 0, signer SHA-256
+`d9e31a194760a8b445bc3dd3abdf7c224d77f8a02756a9ad59f408a3fda3f36f`
+— identical to vc5–vc15, so vc16 installs as an update. APK
+12,552,714 bytes; AAB 11,644,103 bytes (1,600 entries, base
+manifest + dex present). Prerelease tag `apk-vc16-51895312663`,
+assets `peak-cams-vc16.apk` + `peak-cams-vc16.aab` (copies in
+`build-logs/`). **Nothing was uploaded to Play Console.** On-device
+confirmation (the landscape fill itself, on the Pixel) completes
+when Sean installs vc16 — same sandbox emulator limitation as
+vc1–vc15.
+
 ## Signing
 Fresh release keystore generated for this app only, stored at
 `build-logs/ci-keystore/fernie-cam-release.jks` (chmod 600, gitignored) with its
