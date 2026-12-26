@@ -68,6 +68,8 @@ class YoutubeLiveTest {
         assertTrue(html.contains("videoId: 'rz6_8QU5iBA'"))
         assertTrue(html.contains("https://www.youtube.com/iframe_api"))
         assertTrue(html.contains("PeakCamsBridge.onEvent('playing')"))
+        // vc17: buffering state feeds the player's loading indicator.
+        assertTrue(html.contains("PeakCamsBridge.onEvent('buffering')"))
         assertTrue(html.contains("PeakCamsBridge.onEvent('error:' + e.data)"))
         assertTrue(html.contains("PeakCamsBridge.onEvent('ready')"))
     }

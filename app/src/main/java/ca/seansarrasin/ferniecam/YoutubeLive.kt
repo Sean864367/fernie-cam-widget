@@ -56,7 +56,8 @@ object YoutubeLive {
 
     /**
      * The WebView page hosting the IFrame player for [videoId]. The
-     * page reports "playing" and "error:<code>" to the app through
+     * page reports "playing", "buffering" (vc17: feeds the player's
+     * loading indicator) and "error:<code>" to the app through
      * the PeakCamsBridge JavascriptInterface; PlayerActivity owns the
      * timeout for the "neither ever arrives" case. Loaded with the
      * youtube-nocookie origin as base URL so the embed's referer
@@ -92,6 +93,8 @@ object YoutubeLive {
                     onStateChange: function (e) {
                       if (e.data === YT.PlayerState.PLAYING) {
                         PeakCamsBridge.onEvent('playing');
+                      } else if (e.data === YT.PlayerState.BUFFERING) {
+                        PeakCamsBridge.onEvent('buffering');
                       }
                     },
                     onError: function (e) {

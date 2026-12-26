@@ -20,7 +20,7 @@
         android:layout_height="match_parent"
         android:visibility="gone"
         app:resize_mode="fit"
-        app:show_buffering="when_playing"
+        app:show_buffering="never"
         app:use_controller="true" />
 
     <ImageView
@@ -102,6 +102,48 @@
         android:textColor="#FFFFFF"
         android:textSize="14sp"
         android:visibility="gone" />
+
+    <!-- vc17: the one loading indicator for every feed type —
+         spinner + camera name + Loading…/Buffering… label, driven
+         by PlayerLoading (PlayerView's own buffering spinner is
+         disabled above so the two never stack). Sits over the
+         poster and the feed views, under the error panel: the
+         panel replaces it, it never spins over the panel. -->
+    <LinearLayout
+        android:id="@+id/player_loading"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:orientation="vertical"
+        android:gravity="center_horizontal"
+        android:background="#8010222B"
+        android:padding="20dp"
+        android:visibility="gone">
+
+        <ProgressBar
+            android:id="@+id/player_loading_spinner"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:indeterminateTint="#FFFFFF"
+            android:contentDescription="Loading camera feed" />
+
+        <TextView
+            android:id="@+id/player_loading_name"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:textColor="#FFFFFF"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/player_loading_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp" />
+    </LinearLayout>
 
     <LinearLayout
         android:id="@+id/player_error"

@@ -109,6 +109,22 @@ import kotlin.math.abs
  * System bars stay hidden in both orientations (vc4), and entering
  * landscape also puts any visible chrome away.
  *
+ * vc17 (loading indicator): every feed type now reports into the
+ * pure [PlayerLoading] stage machine, which drives one loading
+ * overlay — spinner, camera name, "Loading…"/"Buffering…" label —
+ * over the poster and feed views whenever a feed is connecting or
+ * rebuffering: the initial load, a feed switch, the recovery
+ * ladder, an HLS stall (STATE_BUFFERING), an MJPEG stall (a frame
+ * watchdog — the camera serves a few fps, so 10 s without a frame
+ * is a stall, ahead of the streamer's 30 s read timeout), and a
+ * YouTube embed reporting BUFFERING (the embed page now forwards
+ * it). The first frame (or the embed's PLAYING) hides it, the
+ * error panel replaces it, and while casting the phone keeps the
+ * poster + casting status instead — no spinner. PlayerView's own
+ * buffering spinner is disabled in the layout so the two never
+ * stack. The old centred "Loading live stream…" status text is
+ * gone; the status line now carries casting messages only.
+ *
  * vc13 (first-tap fast start): MainActivity's pre-warm now resolves
  * the FINAL playable link for every live stream at app-open time —
  * including the Angelcam fresh-playlist resolve — into
@@ -138,6 +154,9 @@ class PlayerActivity : FragmentActivity() {
 
         /** vc12: the error panel's wording for a YouTube stream that is down. */
         private const val YOUTUBE_OFFLINE_MESSAGE = "This live stream is offline right now"
+
+        /** vc17: how often the MJPEG frame watchdog re-checks for a stall. */
+        private const val MJPEG_STALL_CHECK_MS = 2_000L
     }
 
     private val executor = Executors.newCachedThreadPool()
@@ -151,6 +170,14 @@ class PlayerActivity : FragmentActivity() {
     private lateinit var statusText: TextView
     private lateinit var errorPanel: View
     private lateinit var errorTitle: TextView
+    private lateinit var loadingOverlay: View
+    private lateinit var loadingLabel: TextView
+
+    /** vc17: the loading-indicator stage (see PlayerLoading). */
+    private var loadingStage = PlayerLoading.Stage.CONNECTING
+
+    /** vc17: wall-clock time of the last MJPEG frame; 0 = none yet. */
+    private var mjpegLastFrameAtMs = 0L
 
     private var streamName = "Live stream"
     private var streamId = ""
@@ -195,6 +222,28 @@ class PlayerActivity : FragmentActivity() {
     }
 
     /**
+     * vc17: MJPEG stall watchdog. The streamer only reports an
+     * error when its 30 s read timeout fires; a feed that goes
+     * quiet mid-play would otherwise just freeze. While the MJPEG
+     * feed is live this re-checks the last-frame time and reports
+     * the stall (PlayerLoading owns the threshold); the next frame
+     * reports FIRST_FRAME and the indicator clears.
+     */
+    private val mjpegStallRunnable = object : Runnable {
+        override fun run() {
+            if (mjpeg == null || gaveUp || isFinishing) return
+            if (PlayerLoading.isMjpegStalled(
+                    mjpegLastFrameAtMs,
+                    System.currentTimeMillis(),
+                )
+            ) {
+                onLoadingEvent(PlayerLoading.Event.BUFFERING_STARTED)
+            }
+            chromeHandler.postDelayed(this, MJPEG_STALL_CHECK_MS)
+        }
+    }
+
+    /**
      * vc12: events from the embedded YouTube player (see
      * YoutubeLive.playerHtml). Callbacks arrive on a WebView thread —
      * everything hops to the UI thread and re-checks the lifecycle.
@@ -210,7 +259,12 @@ class PlayerActivity : FragmentActivity() {
                         chromeHandler.removeCallbacks(youtubeTimeoutRunnable)
                         hidePoster()
                         showStatus(null)
+                        onLoadingEvent(PlayerLoading.Event.FIRST_FRAME)
                     }
+                    // vc17: the embed stalled — the indicator returns
+                    // until PLAYING reports again.
+                    event == "buffering" ->
+                        onLoadingEvent(PlayerLoading.Event.BUFFERING_STARTED)
                     event.startsWith("error") -> onYoutubeFailed()
                     // "ready": the start timeout still guards the wait.
                 }
@@ -240,7 +294,24 @@ class PlayerActivity : FragmentActivity() {
         override fun onRenderedFirstFrame() {
             // Remote playback renders on the TV, not here — the poster
             // stays up on the phone as the "now casting" backdrop.
-            if (!playbackRemote) hidePoster()
+            if (!playbackRemote) {
+                hidePoster()
+                onLoadingEvent(PlayerLoading.Event.FIRST_FRAME)
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            // vc17: HLS connecting/rebuffering drives the loading
+            // indicator. Remote state changes are the TV's business;
+            // the phone stays in the CASTING stage.
+            if (playbackRemote) return
+            when (playbackState) {
+                Player.STATE_BUFFERING ->
+                    onLoadingEvent(PlayerLoading.Event.BUFFERING_STARTED)
+                Player.STATE_READY ->
+                    onLoadingEvent(PlayerLoading.Event.BUFFERING_ENDED)
+                else -> Unit
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -255,6 +326,13 @@ class PlayerActivity : FragmentActivity() {
             val remote = deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
             if (remote != playbackRemote) {
                 playbackRemote = remote
+                onLoadingEvent(
+                    if (remote) {
+                        PlayerLoading.Event.CASTING_STARTED
+                    } else {
+                        PlayerLoading.Event.CASTING_ENDED
+                    }
+                )
                 applyPlayback()
             }
         }
@@ -292,12 +370,20 @@ class PlayerActivity : FragmentActivity() {
         statusText = findViewById(R.id.player_status)
         errorPanel = findViewById(R.id.player_error)
         errorTitle = findViewById(R.id.player_error_title)
+        loadingOverlay = findViewById(R.id.player_loading)
+        loadingLabel = findViewById(R.id.player_loading_label)
         streamName = intent.getStringExtra(EXTRA_NAME) ?: "Live stream"
         streamId = intent.getStringExtra(EXTRA_STREAM_ID) ?: ""
         pageUrl = intent.getStringExtra(EXTRA_PAGE_URL) ?: ""
         metaUrl = intent.getStringExtra(EXTRA_META_URL)
         imageUrl = intent.getStringExtra(EXTRA_IMAGE_URL)
         findViewById<TextView>(R.id.player_title).text = streamName
+        // vc17: the loading overlay names the camera it is waiting on.
+        findViewById<TextView>(R.id.player_loading_name).text = streamName
+        // The stage starts at CONNECTING: the indicator is up from
+        // the first moment, over the poster (or black, when no
+        // snapshot is cached yet) — never a silent wait.
+        refreshLoadingOverlay()
         findViewById<View>(R.id.player_close).setOnClickListener { finish() }
         findViewById<Button>(R.id.player_error_retry).setOnClickListener { retryFromError() }
         findViewById<Button>(R.id.player_error_open_page).setOnClickListener { openStreamPage() }
@@ -551,6 +637,9 @@ class PlayerActivity : FragmentActivity() {
     // ------------------------------------------------------------ link loading
 
     private fun loadLinkAndPlay(allowCache: Boolean = true) {
+        // vc17: every (re)load — initial open, error retry — puts
+        // the loading indicator up until a feed reports a frame.
+        onLoadingEvent(PlayerLoading.Event.LOAD_REQUESTED)
         val meta = metaUrl
         if (meta == null) {
             showErrorPanel()
@@ -570,7 +659,6 @@ class PlayerActivity : FragmentActivity() {
                 return
             }
         }
-        showStatus("Loading live stream…")
         executor.execute {
             val loaded = LiveLinkLoader.fetchMeta(meta, allowCache = allowCache)
             var link = loaded?.info?.link
@@ -606,6 +694,9 @@ class PlayerActivity : FragmentActivity() {
 
     private fun startPlayback(link: LiveLinks.LiveLink) {
         currentLink = link
+        // vc17: a (re)started feed is connecting until its first
+        // frame — this also covers the recovery ladder's restarts.
+        onLoadingEvent(PlayerLoading.Event.LOAD_REQUESTED)
         applyPlayback()
     }
 
@@ -640,6 +731,7 @@ class PlayerActivity : FragmentActivity() {
             playerView.visibility = View.GONE
             posterView.visibility = View.VISIBLE
             showStatus("Casting to TV — $streamName")
+            onLoadingEvent(PlayerLoading.Event.CASTING_STARTED)
         } else {
             playerView.visibility = View.VISIBLE
             showStatus(null)
@@ -718,7 +810,7 @@ class PlayerActivity : FragmentActivity() {
         youtubeView.visibility = View.VISIBLE
         if (youtubeLoadedId != videoId) {
             posterView.visibility = View.VISIBLE
-            showStatus("Loading live stream…")
+            onLoadingEvent(PlayerLoading.Event.LOAD_REQUESTED)
         }
         loadYoutubeEmbed(videoId)
     }
@@ -736,6 +828,7 @@ class PlayerActivity : FragmentActivity() {
         playerView.visibility = View.GONE
         posterView.visibility = View.VISIBLE
         showStatus("Casting to TV — $streamName (photo, updates every minute)")
+        onLoadingEvent(PlayerLoading.Event.CASTING_STARTED)
         val plan = CastMedia.plan(link, isStillPhoto = false, imageUrl = imageUrl)
         val c = controller ?: return
         if (plan is CastMedia.Plan.Photo) {
@@ -787,6 +880,9 @@ class PlayerActivity : FragmentActivity() {
      */
     private fun onYoutubeFailed() {
         if (gaveUp || isFinishing) return
+        // vc17: same as onPlaybackFailed — the retry is a reconnect,
+        // so the indicator covers the meta re-read too.
+        onLoadingEvent(PlayerLoading.Event.LOAD_REQUESTED)
         releasePlayback()
         // vc13: same eviction as onPlaybackFailed — a link whose
         // playback just failed leaves the resolved cache.
@@ -826,16 +922,24 @@ class PlayerActivity : FragmentActivity() {
     }
 
     private fun startMjpeg(url: String) {
-        showStatus("Loading live stream…")
+        // vc17: the MJPEG feed is connecting until its first frame;
+        // the stall watchdog (see mjpegStallRunnable) watches for
+        // mid-play stalls from there.
+        onLoadingEvent(PlayerLoading.Event.LOAD_REQUESTED)
+        mjpegLastFrameAtMs = 0L
+        chromeHandler.removeCallbacks(mjpegStallRunnable)
+        chromeHandler.postDelayed(mjpegStallRunnable, MJPEG_STALL_CHECK_MS)
         mjpegView.keepScreenOn = true
         val streamer = MjpegStreamer(
             url = url,
             onFrame = { bmp ->
                 runOnUiThread {
                     if (!isFinishing && !gaveUp) {
+                        mjpegLastFrameAtMs = System.currentTimeMillis()
                         mjpegView.setImageBitmap(bmp)
                         hidePoster()
                         showStatus(null)
+                        onLoadingEvent(PlayerLoading.Event.FIRST_FRAME)
                     }
                 }
             },
@@ -848,6 +952,8 @@ class PlayerActivity : FragmentActivity() {
     }
 
     private fun stopMjpeg() {
+        chromeHandler.removeCallbacks(mjpegStallRunnable)
+        mjpegLastFrameAtMs = 0L
         mjpeg?.stop()
         mjpeg = null
     }
@@ -859,6 +965,10 @@ class PlayerActivity : FragmentActivity() {
      */
     private fun onPlaybackFailed() {
         if (gaveUp || isFinishing) return
+        // vc17: the recovery ladder is a reconnect — the indicator
+        // is up until a retried feed renders or the ladder gives up
+        // to the error panel (which replaces it).
+        onLoadingEvent(PlayerLoading.Event.LOAD_REQUESTED)
         releasePlayback()
         // vc13: whatever link just failed must not be handed to the
         // next open as a trusted cached link — drop it; the ladder
@@ -867,7 +977,6 @@ class PlayerActivity : FragmentActivity() {
         val iframe = metaInfo?.iframeUrl
         if (iframe != null && !freshResolveTried) {
             freshResolveTried = true
-            showStatus("Reconnecting…")
             executor.execute {
                 val fresh = LiveLinkLoader.resolveFreshPlaylist(iframe)
                 runOnUiThread {
@@ -888,7 +997,6 @@ class PlayerActivity : FragmentActivity() {
             return
         }
         metaRefetchTried = true
-        showStatus("Reconnecting…")
         executor.execute {
             // Error recovery must re-read the meta, never the cache.
             val loaded = LiveLinkLoader.fetchMeta(meta, allowCache = false)
@@ -906,6 +1014,9 @@ class PlayerActivity : FragmentActivity() {
     private fun showErrorPanel(message: String? = null) {
         if (gaveUp) return
         gaveUp = true
+        // vc17: the panel replaces the loading indicator, and the
+        // ERROR stage is sticky — no late feed callback revives it.
+        onLoadingEvent(PlayerLoading.Event.ERROR_SHOWN)
         releasePlayback()
         showStatus(null)
         if (message != null) errorTitle.text = message
@@ -952,5 +1063,29 @@ class PlayerActivity : FragmentActivity() {
             statusText.text = text
             statusText.visibility = View.VISIBLE
         }
+    }
+
+    // ------------------------------------------------------- loading (vc17)
+
+    /**
+     * vc17: report a feed event to the [PlayerLoading] stage
+     * machine and re-apply the overlay. Every feed type reports
+     * here — HLS state callbacks, MJPEG frames and the stall
+     * watchdog, the YouTube bridge, the error panel, cast flips —
+     * and PlayerLoading alone decides whether the spinner shows,
+     * so the rules (error panel and casting are sticky, a stall
+     * only counts after playing) live in one tested place.
+     */
+    private fun onLoadingEvent(event: PlayerLoading.Event) {
+        loadingStage = PlayerLoading.next(loadingStage, event)
+        refreshLoadingOverlay()
+    }
+
+    private fun refreshLoadingOverlay() {
+        if (!::loadingOverlay.isInitialized) return
+        val label = PlayerLoading.label(loadingStage)
+        if (label != null) loadingLabel.text = label
+        loadingOverlay.visibility =
+            if (PlayerLoading.isVisible(loadingStage)) View.VISIBLE else View.GONE
     }
 }

@@ -262,6 +262,13 @@ app (Dec 4, 2026): no periodic-still cameras. Verified live Dec 4, 2026:
 | 14 | Player open, app backgrounded | Playback stops (player released / MJPEG reader stopped); returning to the player resumes from the live edge — no background playback |
 | 16 | Player open, phone rotated portrait → landscape | Picture goes true fullscreen: fill scale (crop overflow, no letterbox bars), window extends into the display cutout, chrome hidden, system bars stay hidden; the stream is NOT restarted (configChanges — no activity recreate). Rotating back to portrait restores the letterboxed whole-picture view and default cutout behaviour (vc16) |
 | 17 | Player rotated while casting, while the error panel is up, or with an exotic/undefined orientation | Casting: only the phone poster's scale changes, the TV is unaffected. Error panel: stays up, views behind it rescale. Undefined/square orientation: standard presentation kept — the cropped mode engages only on an explicit landscape (vc16) |
+| 18 | Player opens, feed still connecting (meta fetch, HLS prepare, MJPEG connect, YouTube embed load) | Loading overlay — spinner + camera name + "Loading…" — over the snapshot poster (or black when no snapshot is cached); it hides the moment the first frame renders (vc17) |
+| 19 | HLS stalls mid-play (STATE_BUFFERING after playing) | Overlay returns with "Buffering…"; STATE_READY / the next rendered frame hides it again. The indicator never spins over a playing feed, and PlayerView's own buffering spinner is disabled so the two never stack (vc17) |
+| 20 | MJPEG frames stop arriving without an error (the streamer's read timeout is 30 s) | A frame watchdog flags the stall after 10 s without a frame → "Buffering…" overlay; the next frame hides it; the eventual stream error still runs the recovery ladder (vc17) |
+| 21 | YouTube embed reports BUFFERING | Overlay shows until the embed reports PLAYING again (vc17) |
+| 22 | Playback fails; the recovery ladder runs and then exhausts | Overlay stays up ("Loading…") through the ladder's reconnect attempts; when the ladder gives up, the error panel replaces the overlay — the indicator never spins over the error panel (vc17) |
+| 23 | Casting starts / ends | No loading overlay on the phone while casting (poster + "Casting to TV" status carry the state); when casting ends, the local feed shows the overlay until its first local frame (vc17) |
+| 24 | A late feed callback lands after the error panel shows, or after casting started (stale frame / buffering event) | Ignored for the indicator: ERROR and CASTING are sticky stages in PlayerLoading, so the overlay cannot reappear over the panel or the casting poster (vc17) |
 
 ## Verification (Coding Verification Protocol) — results, Dec 4, 2026
 1. `scripts/grab_snapshots.py` — run locally (exit 0; frame 15 s old; mean luma
@@ -897,6 +904,70 @@ assets `peak-cams-vc16.apk` + `peak-cams-vc16.aab` (copies in
 confirmation (the landscape fill itself, on the Pixel) completes
 when Sean installs vc16 — same sandbox emulator limitation as
 vc1–vc15.
+
+## vc17 (1.15) — loading animation in the player (Dec 26, 2026)
+
+Sean: "while a feed is loading, can you display a loading
+animation so the user doesn't think nothing is happening."
+Groundwork check: the only feedback was a small centred
+"Loading live stream…" status text on some paths and nothing on
+others — the HLS PlayerView's built-in buffering spinner
+(`show_buffering="when_playing"`) never appears before the first
+frame and carries no label, the MJPEG camera and the snapshot
+poster had no indicator at all, and a mid-play stall on any feed
+simply froze the picture.
+
+- The decision logic is the pure, unit-tested `PlayerLoading`:
+  a Stage machine (CONNECTING / PLAYING / BUFFERING / ERROR /
+  CASTING) driven by Events reported from every feed type.
+  `isVisible` shows the overlay exactly in CONNECTING and
+  BUFFERING; `label` gives "Loading…" / "Buffering…". ERROR and
+  CASTING are sticky — a late frame or buffering callback can
+  never revive the spinner over the error panel or the casting
+  poster — and initial buffering stays CONNECTING, so the label
+  only becomes "Buffering…" for a stall after playing.
+  `isMjpegStalled` owns the MJPEG stall rule (a frame seen, then
+  ≥10 s of silence; no frame yet, a backwards clock, or a
+  non-positive threshold never counts).
+- The overlay is one layout block over the poster and the feed
+  views, under the error panel: a white indeterminate spinner,
+  the camera name, and the label, on the same translucent chip
+  background as the player's other centred chrome. PlayerView's
+  `show_buffering` is now "never" so its unlabelled spinner can
+  never stack with the overlay.
+- Wiring (all in PlayerActivity, all events funnel through
+  `onLoadingEvent`): the stage starts at CONNECTING, so the
+  indicator is up from the player's first moment; `loadLinkAndPlay`,
+  `startPlayback` and both failure handlers report LOAD_REQUESTED
+  (initial load, feed switch, retry, recovery ladder). HLS reports
+  from the controller listener — `onRenderedFirstFrame` →
+  FIRST_FRAME, `onPlaybackStateChanged` BUFFERING/READY →
+  BUFFERING_STARTED/ENDED (remote callbacks ignored; the TV's
+  buffering is not the phone's to announce). MJPEG reports
+  LOAD_REQUESTED at start, FIRST_FRAME on every frame, and a 2 s
+  watchdog reports BUFFERING_STARTED when `isMjpegStalled` trips.
+  YouTube: `YoutubeLive.playerHtml` now also forwards the embed's
+  BUFFERING state; the bridge maps playing → FIRST_FRAME and
+  buffering → BUFFERING_STARTED. `showErrorPanel` reports
+  ERROR_SHOWN; casting reports CASTING_STARTED (device-info flip,
+  remote HLS, cast photo) and CASTING_ENDED when playback comes
+  back to the phone. The old "Loading live stream…" /
+  "Reconnecting…" status texts are gone — the status line now
+  carries casting messages only.
+- Snapshot/poster feeds: still-photo cameras never open the
+  player (they open their source page, vc7), so in-player
+  snapshot coverage is the poster itself — the overlay sits over
+  it while the live feed connects, and over black when no
+  snapshot is cached yet. While casting, the poster + casting
+  status remain the phone's whole display, as before.
+- vc16 is untouched: the overlay is orientation-agnostic
+  (centred in both), `applyPresentation` does not reference it,
+  and rotation still never restarts a stream.
+- New tests: 14 `PlayerLoadingTest` cases (the full transition
+  table incl. sticky ERROR/CASTING, visibility and label truth
+  tables, and the MJPEG stall rule's boundaries) plus a
+  `YoutubeLiveTest` assertion that the embed page forwards the
+  buffering state.
 
 ## Signing
 Fresh release keystore generated for this app only, stored at
