@@ -3,6 +3,7 @@ package ca.seansarrasin.ferniecam
 import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -11,6 +12,7 @@ import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.WindowInsetsController
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -29,6 +31,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.google.common.util.concurrent.FutureCallback
 import com.google.common.util.concurrent.Futures
@@ -92,6 +95,19 @@ import kotlin.math.abs
  * the photo treatment like MJPEG: the Default Media Receiver cannot
  * host a web embed, so the TV shows the camera's latest snapshot —
  * which for these cams is YouTube's current live thumbnail.
+ *
+ * vc16 (landscape = true fullscreen): rotating the phone to
+ * landscape while a camera is up takes the picture true fullscreen —
+ * it scales to FILL the screen (cropping the overflow instead of
+ * letterboxing between black bars) and the window extends into the
+ * display-cutout area; rotating back to portrait restores the
+ * letterboxed whole-picture view. The decision logic is the pure
+ * [PlayerOrientation]; the manifest's configChanges declaration
+ * means rotation never recreates this activity, so the stream, the
+ * MJPEG reader and the YouTube embed all keep playing untouched —
+ * only view scale modes, the cutout mode and the chrome change.
+ * System bars stay hidden in both orientations (vc4), and entering
+ * landscape also puts any visible chrome away.
  *
  * vc13 (first-tap fast start): MainActivity's pre-warm now resolves
  * the FINAL playable link for every live stream at app-open time —
@@ -160,6 +176,9 @@ class PlayerActivity : FragmentActivity() {
     private var metaRefetchTried = false
     private var gaveUp = false
     private var chromeVisible = false
+
+    /** vc16: the orientation presentation currently applied to the views. */
+    private var presentation = PlayerOrientation.Presentation.STANDARD
 
     /** The un-busted snapshot URL currently shown on the TV, if any. */
     private var photoUrlBase: String? = null
@@ -303,9 +322,78 @@ class PlayerActivity : FragmentActivity() {
         setupYoutubeView()
         youtubeView.setOnTouchListener(videoTapListener)
         chrome.visibility = View.GONE
+        // vc16: a player opened with the phone already sideways
+        // starts in the landscape presentation; no rotation event
+        // will arrive to ask for it.
+        applyPresentation(
+            PlayerOrientation.presentationFor(resources.configuration.orientation),
+            force = true,
+        )
         enterFullscreen()
         loadPoster()
         loadLinkAndPlay()
+    }
+
+    /**
+     * vc16: rotation arrives here, not as a recreate — the manifest
+     * declares configChanges for orientation/screenSize, so playback
+     * (controller, MJPEG streamer, YouTube embed) is never touched
+     * by a rotation; only the presentation is re-applied.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyPresentation(PlayerOrientation.presentationFor(newConfig.orientation))
+    }
+
+    /**
+     * vc16: apply a [PlayerOrientation.Presentation] to the live
+     * views. Landscape fills the screen: the HLS PlayerView switches
+     * from fit (letterbox) to zoom (fill, cropping the overflow),
+     * the MJPEG view and the snapshot poster switch from fitCenter
+     * to centerCrop, and the window extends into the display cutout
+     * so the picture reaches the physical edge. Portrait restores
+     * the fit views and the default cutout behaviour. Entering
+     * landscape also hides any visible chrome (a tap brings it
+     * back, as before); entering portrait leaves the chrome state
+     * alone. The YouTube embed needs nothing: it already fills its
+     * view, and its own player letterboxes internally.
+     *
+     * Safe to call in any playback state: while casting, the
+     * PlayerView is hidden and only the poster's scale changes (the
+     * TV is unaffected); with the error panel up, only the views
+     * behind it rescale. No-change transitions are skipped so
+     * unrelated configuration callbacks never churn the surface.
+     */
+    private fun applyPresentation(
+        next: PlayerOrientation.Presentation,
+        force: Boolean = false,
+    ) {
+        if (!force && !PlayerOrientation.isChange(presentation, next)) return
+        presentation = next
+        val fullscreen = next == PlayerOrientation.Presentation.LANDSCAPE_FULLSCREEN
+        playerView.resizeMode =
+            if (fullscreen) {
+                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            } else {
+                AspectRatioFrameLayout.RESIZE_MODE_FIT
+            }
+        val scaleType =
+            if (fullscreen) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+        mjpegView.scaleType = scaleType
+        posterView.scaleType = scaleType
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val attrs = window.attributes
+            attrs.layoutInDisplayCutoutMode =
+                if (PlayerOrientation.extendsIntoCutout(next)) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
+            window.attributes = attrs
+        }
+        if (fullscreen) {
+            if (chromeVisible) setChromeVisible(false) else enterFullscreen()
+        }
     }
 
     override fun onStart() {

@@ -260,6 +260,8 @@ app (Dec 4, 2026): no periodic-still cameras. Verified live Dec 4, 2026:
 | 13 | MJPEG stream stalls/ends mid-play | Same recovery ladder as HLS, ending at the error panel |
 | 15 | Picker preview live playback fails or is still connecting | The snapshot still shows in the preview; the picker is unaffected (vc4) |
 | 14 | Player open, app backgrounded | Playback stops (player released / MJPEG reader stopped); returning to the player resumes from the live edge — no background playback |
+| 16 | Player open, phone rotated portrait → landscape | Picture goes true fullscreen: fill scale (crop overflow, no letterbox bars), window extends into the display cutout, chrome hidden, system bars stay hidden; the stream is NOT restarted (configChanges — no activity recreate). Rotating back to portrait restores the letterboxed whole-picture view and default cutout behaviour (vc16) |
+| 17 | Player rotated while casting, while the error panel is up, or with an exotic/undefined orientation | Casting: only the phone poster's scale changes, the TV is unaffected. Error panel: stays up, views behind it rescale. Undefined/square orientation: standard presentation kept — the cropped mode engages only on an explicit landscape (vc16) |
 
 ## Verification (Coding Verification Protocol) — results, Dec 4, 2026
 1. `scripts/grab_snapshots.py` — run locally (exit 0; frame 15 s old; mean luma
@@ -832,6 +834,48 @@ Fix:
   cached link and retries exactly once with a fresh uncached
   resolve (`LiveLinks.previewRetryAllowed`), then falls back to
   the snapshot as before.
+
+## vc16 (1.14) — landscape goes true fullscreen in the player (Dec 25, 2026)
+
+Sean: "when I'm using the Peak Cam app, if I have a camera up and
+I change the phone orientation from Portrait to Landscape, I would
+like the camera to go full screen in Landscape mode." Groundwork
+check first: the player already hid the system bars and its chrome
+in both orientations (vc4) and already survived rotation without
+restarting the stream (the manifest declares configChanges for
+orientation|screenSize on PlayerActivity). The actual gap was the
+picture itself: every live view used a fit/letterbox scale, so in
+landscape a 16:9 camera sat between black bars on the phone's
+wider screen — fullscreen in name only.
+
+- The orientation → presentation decision is the pure, unit-tested
+  `PlayerOrientation`: an explicit landscape maps to
+  LANDSCAPE_FULLSCREEN; portrait, undefined, square and any other
+  value map to STANDARD, so a transient or exotic configuration
+  can never crop the picture by accident. `isChange` lets the
+  activity skip no-op re-applies (rotation callbacks also fire for
+  unrelated configuration changes), and `extendsIntoCutout` gates
+  the cutout behaviour to the fullscreen presentation only.
+- `PlayerActivity.applyPresentation` does the view work, called
+  from `onConfigurationChanged` and once from `onCreate` (a player
+  opened with the phone already sideways starts fullscreen).
+  Landscape: the HLS PlayerView switches RESIZE_MODE_FIT →
+  RESIZE_MODE_ZOOM (fill, cropping the overflow), the MJPEG view
+  and the snapshot poster switch fitCenter → centerCrop, the
+  window's layoutInDisplayCutoutMode becomes SHORT_EDGES (API 28+;
+  older devices simply skip that step) so the picture reaches the
+  physical edge, and any visible chrome is put away (a tap brings
+  it back, as before). Portrait restores FIT / fitCenter and the
+  default cutout mode. The YouTube embed already fills its view and
+  letterboxes internally — untouched.
+- Nothing about playback changes: no activity recreate, so the
+  MediaController session, the MJPEG streamer and the YouTube
+  embed all keep running across the rotation; while casting, only
+  the phone poster's scale changes and the TV is unaffected; with
+  the error panel up, only the views behind it rescale.
+- New tests: 7 `PlayerOrientationTest` cases (landscape → fullscreen;
+  portrait / undefined / square / out-of-range values → standard;
+  isChange truth table; cutout extension only in fullscreen).
 
 ## Signing
 Fresh release keystore generated for this app only, stored at
