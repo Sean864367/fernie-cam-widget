@@ -969,6 +969,29 @@ simply froze the picture.
   `YoutubeLiveTest` assertion that the embed page forwards the
   buffering state.
 
+Verification (Dec 26, 2026): local Gradle is not viable in the
+sandbox (no JDK on PATH; the daemon loopback block stands), so CI
+is the test route as for vc9–vc16. CI release run 51960230747
+green — `gradle testDebugUnitTest assembleRelease bundleRelease`
+**BUILD SUCCESSFUL in 58 s**, `gh run watch` exit 0: **132/132 unit
+tests** pass (118 vc16 suite + 14 new PlayerLoadingTest; the
+Gradle test task fails the build on any failure). Published APK
+inspected locally: `aapt2 dump badging` →
+`ca.seansarrasin.ferniecam` **versionCode='17'
+versionName='1.15'**, minSdk 26 / targetSdk 36; `apksigner
+verify` exit 0, signer SHA-256
+`d9e31a194760a8b445bc3dd3abdf7c224d77f8a02756a9ad59f408a3f36f`
+— identical to vc5–vc16, so vc17 installs as an update. APK
+12,553,050 bytes; AAB 11,648,485 bytes (1,600 entries, base
+manifest + dex present, CRC clean). Prerelease tag
+`apk-vc17-51960230747`, assets `peak-cams-vc17.apk` +
+`peak-cams-vc17.aab` (copies in `build-logs/`). **Nothing was
+uploaded to Play Console.** On-device confirmation (the overlay's
+feel on the Pixel — spinner timing against the real Nest/MJPEG
+waits, the 10 s MJPEG stall threshold against the camera's real
+frame rate) completes when Sean installs vc17 — same sandbox
+emulator limitation as vc1–vc16.
+
 ## Signing
 Fresh release keystore generated for this app only, stored at
 `build-logs/ci-keystore/fernie-cam-release.jks` (chmod 600, gitignored) with its
