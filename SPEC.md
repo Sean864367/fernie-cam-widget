@@ -269,6 +269,10 @@ app (Dec 4, 2026): no periodic-still cameras. Verified live Dec 4, 2026:
 | 22 | Playback fails; the recovery ladder runs and then exhausts | Overlay stays up ("Loading…") through the ladder's reconnect attempts; when the ladder gives up, the error panel replaces the overlay — the indicator never spins over the error panel (vc17) |
 | 23 | Casting starts / ends | No loading overlay on the phone while casting (poster + "Casting to TV" status carry the state); when casting ends, the local feed shows the overlay until its first local frame (vc17) |
 | 24 | A late feed callback lands after the error panel shows, or after casting started (stale frame / buffering event) | Ignored for the indicator: ERROR and CASTING are sticky stages in PlayerLoading, so the overlay cannot reappear over the panel or the casting poster (vc17) |
+| 25 | HLS feed stalls mid-play with no hard error — the Angelcam JWT expires ~2 h into a viewing and ExoPlayer retries the failing playlist/segment requests indefinitely behind the "Buffering…" overlay | A stall watchdog treats ≥25 s of continuous STATE_BUFFERING as a stalled link: the cached resolved link is evicted, a fresh link is re-resolved (Angelcam iframe first, meta re-read as fallback) and playback restarts at the live edge; at most 2 stall recoveries, then the existing error panel (vc18) |
+| 26 | HLS buffering recovers on its own before the 25 s threshold | Nothing restarts: the buffering clock resets on STATE_READY / first frame and playback continues untouched (vc18) |
+| 27 | A long Angelcam viewing approaches the token's ~2 h lifetime without stalling | At 100 minutes of link age the player proactively re-resolves and swaps to the fresh link at the live edge before the old token dies; a failed proactive resolve keeps the old link playing and defers the next attempt. MJPEG, YouTube and non-Angelcam HLS links are never swapped (vc18) |
+| 28 | Hero preview HLS stalls — no first frame, or buffering after playing, for ≥25 s | The preview takes the vc14 failure path: the cached link is evicted and the preview retries once with a fresh resolve (MAX_PREVIEW_RETRIES), then falls back to the snapshot (vc18) |
 
 ## Verification (Coding Verification Protocol) — results, Dec 4, 2026
 1. `scripts/grab_snapshots.py` — run locally (exit 0; frame 15 s old; mean luma
@@ -991,6 +995,105 @@ feel on the Pixel — spinner timing against the real Nest/MJPEG
 waits, the 10 s MJPEG stall threshold against the camera's real
 frame rate) completes when Sean installs vc17 — same sandbox
 emulator limitation as vc1–vc16.
+
+## vc18 (1.16) — Fernie Fox freeze: HLS stall watchdog + proactive Angelcam refresh (Dec 31, 2026)
+
+Sean, Dec 31, 2026: "The Fernie fox cam in the peak cam space is
+freezing." Diagnosis, verified live Dec 31, 2026 ~12:22 UTC before
+any code was touched:
+
+- **The source is healthy.** A fresh Angelcam iframe resolve
+  (`https://v.angelcam.com/iframe?v=9kyzn42ey4`) returns a
+  playlist whose media sequence advances between fetches and
+  whose segments download fine — the Fernie Fox Hotel camera
+  itself is live.
+- **The playlist URL carries a JWT with a 7 200 s (2 h) lifetime**
+  (iat→exp in the token the iframe page hands out); the segments
+  are relative paths fetched under that same token. When the
+  token dies, every playlist/segment request starts failing.
+- **The app never notices.** ExoPlayer retries the failing live
+  requests instead of surfacing a fatal error, so the picture
+  sits on vc17's "Buffering…" overlay forever. Nothing
+  re-resolves a fresh Angelcam link on a stall: the only stall
+  watchdog in vc17 is the MJPEG frame watchdog, the YouTube path
+  has its own timeout, and HLS link re-resolution happens only on
+  a hard playback error (`onPlayerError` → the recovery ladder)
+  or at player open. The hero preview in MainActivity has the
+  same gap — its recovery triggers on error, not on a stall — so
+  a preview whose token died mid-connect also froze.
+
+Fix (all decision logic pure and unit-tested, as in vc13/vc14/vc17):
+
+- **`PlayerLoading` gains the HLS stall rule**, mirroring the
+  MJPEG one it already owns: `HLS_STALL_THRESHOLD_MS` = 25 000
+  (named constant) and `isHlsStalled(bufferingSinceMs, nowMs)`
+  — no buffering start (0) never counts, a backwards clock never
+  counts, a non-positive threshold disables the check. The
+  recovery budget is `MAX_HLS_STALL_RETRIES` = 2 with
+  `hlsStallRetryAllowed(retriesSoFar)`.
+- **`LiveLinks` gains the proactive-refresh rule**:
+  `PROACTIVE_REFRESH_AGE_MINUTES` = 100 (safely inside the
+  120-minute token lifetime) and `shouldProactivelyRefresh(
+  resolved, now)` — true only for an HLS link that carries an
+  Angelcam iframe to re-resolve from (`info.iframeUrl != null`,
+  i.e. a link carrying the expiring token) whose resolution age
+  has reached the threshold. MJPEG and YouTube links never
+  expire and are excluded by kind; non-Angelcam HLS has no
+  iframe to re-resolve from and is excluded too; a backwards
+  clock never fires it.
+- **PlayerActivity (fullscreen player)** tracks the current
+  `ResolvedLink` (fast path, fetch path, and every recovery-ladder
+  restart) and the continuous-buffering clock (set on
+  STATE_BUFFERING, cleared on STATE_READY / first frame). A 2 s
+  watchdog — the same cadence as the vc17 MJPEG watchdog — runs
+  while an HLS item is current:
+  - *Stall:* past the threshold, the stall is treated as a
+    stalled link: the cached resolved link is evicted
+    (`ResolvedLinkCache.remove`, exactly as the error path does),
+    a fresh link is re-resolved (Angelcam iframe first, the
+    meta re-read as fallback) and playback restarts at the live
+    edge (`PlayerFactory.liveHlsItem`). The attempt counter
+    resets when a frame renders again; after
+    `MAX_HLS_STALL_RETRIES` stall recoveries the watchdog falls
+    through to the existing error panel. A stall that recovers
+    before the threshold restarts nothing. While casting, the
+    stall half stays silent (the TV's buffering is the TV's
+    business, as in vc17).
+  - *Proactive refresh:* when `shouldProactivelyRefresh` fires,
+    a fresh Angelcam playlist is resolved in the background and
+    swapped in at the live edge (the controller item is force-set
+    — the media id is unchanged, so the usual same-id shortcut
+    would keep the dying URL), and the swapped link replaces the
+    cached resolved link. A failed resolve keeps the old link
+    playing and defers the next attempt by 5 minutes. The swap
+    also runs while casting: the TV streams the URL itself, so
+    its token dies on the same schedule.
+- **MainActivity (hero preview)** gets the same stall treatment
+  inside its existing vc14 recovery structure: the HLS preview
+  records its connect start (no first frame yet counts as
+  buffering) and any post-frame STATE_BUFFERING start, and the
+  same 2 s watchdog pattern checks `isHlsStalled`; a stalled
+  preview takes the existing `onPreviewFailed` path — evict the
+  cached link, retry once with a fresh resolve
+  (`MAX_PREVIEW_RETRIES` semantics), then fall back to the
+  snapshot as today. The MJPEG preview is untouched (its
+  streamer's read-timeout error already feeds `onPreviewFailed`).
+- The other cameras' behaviour is unchanged: MJPEG stall
+  handling, the YouTube timeout ladder, casting, the vc16
+  landscape presentation and the vc17 overlay all work as in
+  vc17. A stall recovery reports LOAD_REQUESTED like every other
+  reconnect, so the overlay reads "Loading…" through the restart
+  and hides at the next first frame.
+
+New tests: `PlayerLoadingTest` gains the HLS stall rule's
+boundaries (below/at/past the threshold, no-start, backwards
+clock, disabled and custom thresholds) and the retry budget;
+`LiveLinksTest` gains the proactive-refresh truth table (fresh
+and published Angelcam links at/past/before 100 minutes,
+non-Angelcam HLS, MJPEG, YouTube, backwards clock).
+
+Verification: see the vc18 build record appended below once the
+build is green.
 
 ## Signing
 Fresh release keystore generated for this app only, stored at

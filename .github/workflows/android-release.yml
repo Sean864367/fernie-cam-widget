@@ -40,17 +40,21 @@ jobs:
 
       - name: Stage APK and AAB
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "peak-cams-vc17.apk"
-          cp app/build/outputs/bundle/release/app-release.aab "peak-cams-vc17.aab"
-          ls -la peak-cams-vc17.apk peak-cams-vc17.aab
+          cp app/build/outputs/apk/release/app-release.apk "peak-cams-vc18.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "peak-cams-vc18.aab"
+          ls -la peak-cams-vc18.apk peak-cams-vc18.aab
 
-      - name: Publish prerelease with APK and AAB assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="apk-vc17-${{ github.run_id }}"
-          gh release create "$TAG" --prerelease \
-            --title "Peak Cams vc17 (${{ github.run_id }})" \
-            --notes "Signed release APK, vc17 (versionName 1.15) — the live player now shows a loading animation while a feed loads: a spinner with the camera's name and a Loading… label appears over the snapshot poster whenever a feed is connecting (opening a camera, switching feeds, reconnecting after an error) and returns as Buffering… if playback stalls mid-play — for HLS, MJPEG and YouTube cameras alike. It hides the moment the picture starts moving, never spins over the error panel, and stays off while casting (the TV carries playback then). No other behaviour changes from vc16 — same cameras, groups, Favourites, Settings, Chromecast and landscape fullscreen, installing over vc16. Sideload on the Pixel: download peak-cams-vc17.apk, open it, allow install when prompted. This release also carries peak-cams-vc17.aab — the identical build as an Android App Bundle, signed with the same release key, for upload to Google Play's internal testing track (the AAB is not sideloadable; use the APK for that)." \
-            peak-cams-vc17.apk peak-cams-vc17.aab
-          echo "Published $TAG"
+      # vc18: STAGING ONLY — Sean gates deployment. Unlike vc9–vc17,
+      # this run does NOT publish a GitHub prerelease; the signed APK
+      # and AAB are uploaded as a short-lived workflow artifact and
+      # pulled down locally into the play packet (play-packet-vc18).
+      # Nothing is uploaded to Google Play from here, ever.
+      - name: Stage build as a workflow artifact (no release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: peak-cams-vc18
+          path: |
+            peak-cams-vc18.apk
+            peak-cams-vc18.aab
+          retention-days: 7
+          if-no-files-found: error

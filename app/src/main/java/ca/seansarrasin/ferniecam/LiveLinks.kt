@@ -242,6 +242,42 @@ object LiveLinks {
         bypassCache: Boolean,
     ): Boolean = bypassCache || currentPreviewId != requestedId
 
+    /**
+     * vc18: the Angelcam playlist token's lifetime, in minutes —
+     * the JWT the iframe page hands out lives 7 200 s (iat→exp,
+     * verified live Dec 31, 2026). Documentation value: the
+     * proactive-refresh threshold below is chosen against it.
+     */
+    const val ANGELCAM_TOKEN_LIFETIME_MINUTES = 120L
+
+    /**
+     * vc18: a playing Angelcam link older than this (by resolution
+     * time) is proactively re-resolved and swapped at the live
+     * edge, before its token dies mid-viewing. 100 minutes sits
+     * safely inside the 120-minute lifetime — late enough that a
+     * normal viewing never swaps, early enough that the swap
+     * lands with ~20 minutes of old-token life to spare.
+     */
+    const val PROACTIVE_REFRESH_AGE_MINUTES = 100L
+
+    /**
+     * vc18: whether the currently playing [resolved] link should
+     * be proactively re-resolved (see [PROACTIVE_REFRESH_AGE_MINUTES]).
+     * Only an HLS link that carries an Angelcam iframe URL
+     * qualifies: the iframe is both the proof that the link carries
+     * the expiring token and the only way to resolve a fresher one.
+     * That covers fresh-resolved and published Angelcam links
+     * alike. MJPEG and YouTube links never expire; non-Angelcam
+     * HLS has no iframe to re-resolve from; a backwards clock
+     * (negative age) never fires.
+     */
+    fun shouldProactivelyRefresh(resolved: ResolvedLink, now: Instant): Boolean {
+        if (resolved.link.kind != Kind.HLS) return false
+        if (resolved.info.iframeUrl == null) return false
+        return Duration.between(resolved.resolvedAt, now) >=
+            Duration.ofMinutes(PROACTIVE_REFRESH_AGE_MINUTES)
+    }
+
     /** vc14: automatic hero-preview recovery attempts after an error. */
     const val MAX_PREVIEW_RETRIES = 1
 

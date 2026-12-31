@@ -11,8 +11,8 @@ android {
         applicationId = "ca.seansarrasin.ferniecam"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "1.15"
+        versionCode = 18
+        versionName = "1.16"
     }
 
     signingConfigs {

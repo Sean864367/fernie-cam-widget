@@ -192,4 +192,101 @@ class LiveLinksTest {
         assertEquals(published, LiveLinks.chooseLink(published, null))
         assertNull(LiveLinks.chooseLink(null, null))
     }
+
+    // ------------------------------------------------ vc18 proactive refresh
+
+    private val vc18T0: Instant = Instant.parse("2026-12-31T12:00:00Z")
+    private val vc18Iframe = "https://v.angelcam.com/iframe?v=9kyzn42ey4"
+    private val vc18Published =
+        "https://e1-na8.angelcam.com/cameras/121292/streams/hls/playlist.m3u8?token=OLD"
+    private val vc18Fresh =
+        "https://e1-na8.angelcam.com/cameras/121292/streams/hls/playlist.m3u8?token=NEW"
+
+    /** An Angelcam resolved link stamped [ageSeconds] before vc18T0. */
+    private fun vc18Angelcam(ageSeconds: Long, freshResolved: Boolean) = LiveLinks.ResolvedLink(
+        link = LiveLinks.LiveLink(
+            LiveLinks.Kind.HLS,
+            if (freshResolved) vc18Fresh else vc18Published,
+        ),
+        info = LiveLinks.MetaInfo(
+            link = LiveLinks.LiveLink(LiveLinks.Kind.HLS, vc18Published),
+            iframeUrl = vc18Iframe,
+            hlsFetchedAt = vc18T0.minusSeconds(ageSeconds),
+        ),
+        resolvedAt = vc18T0.minusSeconds(ageSeconds),
+        freshResolved = freshResolved,
+    )
+
+    @Test
+    fun proactiveRefresh_thresholdIs100Minutes() {
+        assertEquals(100L, LiveLinks.PROACTIVE_REFRESH_AGE_MINUTES)
+    }
+
+    @Test
+    fun proactiveRefresh_freshAngelcam_firesAtAndPast100Minutes() {
+        val threshold = LiveLinks.PROACTIVE_REFRESH_AGE_MINUTES * 60
+        assertFalse(
+            LiveLinks.shouldProactivelyRefresh(vc18Angelcam(threshold - 1, true), vc18T0)
+        )
+        assertTrue(
+            LiveLinks.shouldProactivelyRefresh(vc18Angelcam(threshold, true), vc18T0)
+        )
+        assertTrue(
+            LiveLinks.shouldProactivelyRefresh(vc18Angelcam(119 * 60, true), vc18T0)
+        )
+    }
+
+    @Test
+    fun proactiveRefresh_publishedAngelcam_alsoCarriesTheToken() {
+        // A published (not fresh-resolved) Angelcam link carries the
+        // same expiring token and the same iframe to re-resolve from.
+        val threshold = LiveLinks.PROACTIVE_REFRESH_AGE_MINUTES * 60
+        assertFalse(
+            LiveLinks.shouldProactivelyRefresh(vc18Angelcam(threshold - 1, false), vc18T0)
+        )
+        assertTrue(
+            LiveLinks.shouldProactivelyRefresh(vc18Angelcam(threshold, false), vc18T0)
+        )
+    }
+
+    @Test
+    fun proactiveRefresh_nonAngelcamHls_neverFires() {
+        // No iframe published: nothing to re-resolve from, and the
+        // link carries no known expiry.
+        val plain = LiveLinks.ResolvedLink(
+            link = LiveLinks.LiveLink(LiveLinks.Kind.HLS, "https://cdn.example.com/x.m3u8"),
+            info = LiveLinks.MetaInfo(
+                link = LiveLinks.LiveLink(LiveLinks.Kind.HLS, "https://cdn.example.com/x.m3u8"),
+                iframeUrl = null,
+                hlsFetchedAt = null,
+            ),
+            resolvedAt = vc18T0.minusSeconds(3 * 3600),
+            freshResolved = false,
+        )
+        assertFalse(LiveLinks.shouldProactivelyRefresh(plain, vc18T0))
+    }
+
+    @Test
+    fun proactiveRefresh_nonExpiringKinds_neverFire() {
+        val old = vc18T0.minusSeconds(3 * 3600)
+        val mjpeg = LiveLinks.ResolvedLink(
+            link = LiveLinks.LiveLink(LiveLinks.Kind.MJPEG, "http://cam.example/video.mjpg"),
+            info = LiveLinks.MetaInfo(null, vc18Iframe, null),
+            resolvedAt = old,
+            freshResolved = false,
+        )
+        assertFalse(LiveLinks.shouldProactivelyRefresh(mjpeg, vc18T0))
+        val youtube = mjpeg.copy(
+            link = LiveLinks.LiveLink(LiveLinks.Kind.YOUTUBE, "MGKJlITiEZA"),
+        )
+        assertFalse(LiveLinks.shouldProactivelyRefresh(youtube, vc18T0))
+    }
+
+    @Test
+    fun proactiveRefresh_backwardsClock_neverFires() {
+        val resolved = vc18Angelcam(0, freshResolved = true)
+        assertFalse(
+            LiveLinks.shouldProactivelyRefresh(resolved, vc18T0.minusSeconds(3600))
+        )
+    }
 }

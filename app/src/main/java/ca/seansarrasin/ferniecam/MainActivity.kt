@@ -8,6 +8,8 @@ import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.widget.Button
 import android.widget.ImageView
@@ -70,6 +72,17 @@ import java.util.concurrent.Executors
  * once with a fresh resolve instead of silently restoring the
  * snapshot and replaying the same bad link on every press.
  *
+ * vc18 (Fernie Fox freeze): the HLS hero preview gets the same
+ * stall treatment as the fullscreen player. Its recovery used to
+ * trigger only on a hard player error, so a preview whose link
+ * stalled — no first frame, or buffering after playing, classically
+ * an Angelcam token dying mid-connect — froze behind the snapshot
+ * forever. A 2 s watchdog now checks PlayerLoading's HLS stall
+ * rule (25 s) and routes a stalled preview through the existing
+ * vc14 failure path (evict + one fresh-resolve retry, then the
+ * snapshot). The MJPEG preview is untouched: its streamer's
+ * read-timeout error already feeds the same path.
+ *
  * vc8: the picker no longer waits on the network to show anything —
  * the saved list renders first, the fresh index and thumbnails follow,
  * and a failed refresh shows an error bar with Retry instead of the
@@ -91,6 +104,11 @@ import java.util.concurrent.Executors
  * player or the add-camera screen returns here as usual.
  */
 class MainActivity : ComponentActivity() {
+
+    private companion object {
+        /** vc18: how often the HLS preview stall watchdog re-checks. */
+        const val PREVIEW_STALL_CHECK_MS = 2_000L
+    }
 
     private enum class Tab { CAMS, FAVOURITES, SETTINGS }
 
@@ -139,6 +157,52 @@ class MainActivity : ComponentActivity() {
 
     /** Bumped on every preview stop/start; stale async work checks it. */
     private var previewGeneration = 0
+
+    /**
+     * vc18: watchdog plumbing for the HLS hero preview. MainActivity
+     * had no Handler before vc18; this one serves the preview stall
+     * watchdog only.
+     */
+    private val previewHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * vc18: wall-clock start of the HLS preview's current
+     * no-frame / buffering stretch; 0 = frames are flowing.
+     * PlayerLoading.isHlsStalled owns the threshold decision.
+     */
+    private var previewStallSinceMs = 0L
+
+    /** vc18: true once the current HLS preview has rendered a frame. */
+    private var previewFrameSeen = false
+
+    /** vc18: the stream the preview stall watchdog is watching, if any. */
+    private var previewStallStream: CamStream? = null
+
+    /**
+     * vc18: HLS preview stall watchdog. The preview's recovery used
+     * to trigger only on a hard player error; a link that stalls
+     * (no first frame, or buffering after playing) sat frozen
+     * behind the snapshot indefinitely — for Angelcam, classically,
+     * because the token died. Past PlayerLoading's HLS stall
+     * threshold the preview takes the existing vc14 failure path:
+     * evict the cached link, retry once with a fresh resolve, then
+     * fall back to the snapshot.
+     */
+    private val previewStallRunnable = object : Runnable {
+        override fun run() {
+            val stream = previewStallStream
+            if (stream == null || previewExo == null || isFinishing) return
+            if (PlayerLoading.isHlsStalled(
+                    previewStallSinceMs,
+                    System.currentTimeMillis(),
+                )
+            ) {
+                onPreviewFailed(stream, previewGeneration)
+                return
+            }
+            previewHandler.postDelayed(this, PREVIEW_STALL_CHECK_MS)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -574,9 +638,37 @@ class MainActivity : ComponentActivity() {
         previewPlayer.player = exo
         previewPlayer.visibility = View.VISIBLE
         exo.volume = 0f // preview is muted; the fullscreen player is not
+        // vc18: arm the stall watchdog. Its clock starts now —
+        // connecting with no first frame yet counts as buffering, so
+        // a preview whose link dies mid-connect is caught too.
+        previewStallStream = stream
+        previewFrameSeen = false
+        previewStallSinceMs = System.currentTimeMillis()
+        previewHandler.removeCallbacks(previewStallRunnable)
+        previewHandler.postDelayed(previewStallRunnable, PREVIEW_STALL_CHECK_MS)
         exo.addListener(object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 if (generation == previewGeneration) preview.visibility = View.GONE
+                // vc18: frames are flowing — the stall clock clears.
+                previewFrameSeen = true
+                previewStallSinceMs = 0L
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                // vc18: a post-frame buffering stretch restarts the
+                // stall clock; recovering to READY clears it. Before
+                // the first frame the connect clock from
+                // startPreviewHls keeps running untouched.
+                if (!previewFrameSeen) return
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> {
+                        if (previewStallSinceMs == 0L) {
+                            previewStallSinceMs = System.currentTimeMillis()
+                        }
+                    }
+                    Player.STATE_READY -> previewStallSinceMs = 0L
+                    else -> Unit
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -614,6 +706,11 @@ class MainActivity : ComponentActivity() {
     private fun stopPreviewPlayback() {
         previewGeneration++
         previewStreamId = null
+        // vc18: the preview stall watchdog stands down with the preview.
+        previewHandler.removeCallbacks(previewStallRunnable)
+        previewStallStream = null
+        previewStallSinceMs = 0L
+        previewFrameSeen = false
         previewExo?.release()
         previewExo = null
         previewStreamer?.stop()

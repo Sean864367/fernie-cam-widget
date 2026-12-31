@@ -141,4 +141,53 @@ class PlayerLoadingTest {
         assertFalse(PlayerLoading.isMjpegStalled(1_000L, 2_999L, thresholdMs = 2_000L))
         assertTrue(PlayerLoading.isMjpegStalled(1_000L, 3_000L, thresholdMs = 2_000L))
     }
+
+    // ------------------------------------------------- vc18 HLS stall
+
+    @Test
+    fun hlsStallThreshold_is25Seconds() {
+        assertEquals(25_000L, PlayerLoading.HLS_STALL_THRESHOLD_MS)
+    }
+
+    @Test
+    fun hlsStall_needsABufferingStartFirst() {
+        // Not buffering (0) is never a stall, however late it gets.
+        assertFalse(PlayerLoading.isHlsStalled(0L, 999_999L))
+        assertFalse(PlayerLoading.isHlsStalled(-1L, 999_999L))
+    }
+
+    @Test
+    fun hlsStall_atAndPastTheThreshold() {
+        val since = 100_000L
+        val threshold = PlayerLoading.HLS_STALL_THRESHOLD_MS
+        assertFalse(PlayerLoading.isHlsStalled(since, since + threshold - 1))
+        assertTrue(PlayerLoading.isHlsStalled(since, since + threshold))
+        assertTrue(PlayerLoading.isHlsStalled(since, since + threshold + 60_000L))
+    }
+
+    @Test
+    fun hlsStall_backwardsClockNeverStalls() {
+        assertFalse(PlayerLoading.isHlsStalled(100_000L, 50_000L))
+    }
+
+    @Test
+    fun hlsStall_nonPositiveThresholdDisables() {
+        assertFalse(PlayerLoading.isHlsStalled(1_000L, 999_999L, thresholdMs = 0L))
+        assertFalse(PlayerLoading.isHlsStalled(1_000L, 999_999L, thresholdMs = -5L))
+    }
+
+    @Test
+    fun hlsStall_customThresholdRespected() {
+        assertFalse(PlayerLoading.isHlsStalled(1_000L, 2_999L, thresholdMs = 2_000L))
+        assertTrue(PlayerLoading.isHlsStalled(1_000L, 3_000L, thresholdMs = 2_000L))
+    }
+
+    @Test
+    fun hlsStallRetry_budgetIsTwo() {
+        assertEquals(2, PlayerLoading.MAX_HLS_STALL_RETRIES)
+        assertTrue(PlayerLoading.hlsStallRetryAllowed(0))
+        assertTrue(PlayerLoading.hlsStallRetryAllowed(1))
+        assertFalse(PlayerLoading.hlsStallRetryAllowed(2))
+        assertFalse(PlayerLoading.hlsStallRetryAllowed(3))
+    }
 }

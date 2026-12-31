@@ -137,6 +137,23 @@ import kotlin.math.abs
  * PlayerFactory.liveHlsItem, which pins playback to the live edge —
  * vc12 and earlier could start an Angelcam stream on the black
  * "loading" slate segment at the back of its playlist window.
+ *
+ * vc18 (Fernie Fox freeze): an HLS feed whose Angelcam token
+ * expires mid-viewing never raises a playback error — ExoPlayer
+ * retries the dead link indefinitely and the picture froze behind
+ * the "Buffering…" overlay. Two mechanisms close the gap, both
+ * decided by pure logic (PlayerLoading / LiveLinks) and driven by
+ * a 2 s watchdog while an HLS item is current: (1) a stall rule —
+ * continuous STATE_BUFFERING past
+ * [PlayerLoading.HLS_STALL_THRESHOLD_MS] is treated as a stalled
+ * link: evict the cached resolved link, re-resolve fresh, restart
+ * at the live edge, at most [PlayerLoading.MAX_HLS_STALL_RETRIES]
+ * consecutive times before the error panel; (2) a proactive
+ * refresh — when the playing Angelcam link's resolution age
+ * passes [LiveLinks.PROACTIVE_REFRESH_AGE_MINUTES] (the token
+ * lives ~120), a fresh playlist is resolved and swapped in at the
+ * live edge before the old token dies, casting included (the TV
+ * streams the URL itself). See SPEC vc18.
  */
 @OptIn(UnstableApi::class)
 class PlayerActivity : FragmentActivity() {
@@ -157,6 +174,12 @@ class PlayerActivity : FragmentActivity() {
 
         /** vc17: how often the MJPEG frame watchdog re-checks for a stall. */
         private const val MJPEG_STALL_CHECK_MS = 2_000L
+
+        /** vc18: how often the HLS watchdog re-checks for a stall / refresh. */
+        private const val HLS_WATCHDOG_CHECK_MS = 2_000L
+
+        /** vc18: delay before retrying a failed proactive refresh. */
+        private const val PROACTIVE_RETRY_DELAY_MS = 5 * 60_000L
     }
 
     private val executor = Executors.newCachedThreadPool()
@@ -204,6 +227,37 @@ class PlayerActivity : FragmentActivity() {
     private var gaveUp = false
     private var chromeVisible = false
 
+    /**
+     * vc18: the resolved link currently playing, with the moment
+     * the link itself was resolved — the proactive-refresh rule
+     * (LiveLinks.shouldProactivelyRefresh) reads its age. Kept in
+     * step with [currentLink] on every start: fast path, fetch
+     * path, and every recovery-ladder / stall restart.
+     */
+    private var currentResolved: LiveLinks.ResolvedLink? = null
+
+    /**
+     * vc18: wall-clock start of the current continuous HLS
+     * buffering stretch; 0 = not buffering. Set on STATE_BUFFERING,
+     * cleared on STATE_READY and on the first rendered frame;
+     * PlayerLoading.isHlsStalled owns the threshold decision.
+     */
+    private var hlsBufferingSinceMs = 0L
+
+    /**
+     * vc18: consecutive stall recoveries for the current feed. The
+     * budget is PlayerLoading.MAX_HLS_STALL_RETRIES; it resets
+     * whenever a frame renders again (a recovery that produced
+     * pictures was a good one) and on every fresh load.
+     */
+    private var hlsStallRetries = 0
+
+    /** vc18: a proactive-refresh resolve is already in flight. */
+    private var proactiveRefreshInFlight = false
+
+    /** vc18: no proactive-refresh attempt before this wall-clock time. */
+    private var proactiveRetryAfterMs = 0L
+
     /** vc16: the orientation presentation currently applied to the views. */
     private var presentation = PlayerOrientation.Presentation.STANDARD
 
@@ -241,6 +295,46 @@ class PlayerActivity : FragmentActivity() {
             }
             chromeHandler.postDelayed(this, MJPEG_STALL_CHECK_MS)
         }
+    }
+
+    /**
+     * vc18: HLS watchdog. Runs while an HLS item is current (armed
+     * by applyHls, stopped by the other feed paths and by
+     * releasePlayback). The stall half is local-only — while
+     * casting, the TV's buffering is the TV's business (the vc17
+     * rule); the proactive-refresh half runs either way, because
+     * while casting the TV streams this URL itself and its token
+     * dies on the same schedule.
+     */
+    private val hlsWatchdogRunnable = object : Runnable {
+        override fun run() {
+            if (gaveUp || isFinishing) return
+            if (currentLink?.kind != LiveLinks.Kind.HLS) return
+            if (!playbackRemote &&
+                PlayerLoading.isHlsStalled(
+                    hlsBufferingSinceMs,
+                    System.currentTimeMillis(),
+                )
+            ) {
+                // onHlsStalled restarts playback (which re-arms this
+                // watchdog via applyHls) or gives up to the error
+                // panel (releasePlayback stops it) — either way this
+                // posting is done.
+                onHlsStalled()
+                return
+            }
+            maybeProactiveRefresh()
+            chromeHandler.postDelayed(this, HLS_WATCHDOG_CHECK_MS)
+        }
+    }
+
+    private fun startHlsWatchdog() {
+        chromeHandler.removeCallbacks(hlsWatchdogRunnable)
+        chromeHandler.postDelayed(hlsWatchdogRunnable, HLS_WATCHDOG_CHECK_MS)
+    }
+
+    private fun stopHlsWatchdog() {
+        chromeHandler.removeCallbacks(hlsWatchdogRunnable)
     }
 
     /**
@@ -296,6 +390,10 @@ class PlayerActivity : FragmentActivity() {
             // stays up on the phone as the "now casting" backdrop.
             if (!playbackRemote) {
                 hidePoster()
+                // vc18: a rendered frame proves the link — the stall
+                // clock and the consecutive-stall budget reset.
+                hlsBufferingSinceMs = 0L
+                hlsStallRetries = 0
                 onLoadingEvent(PlayerLoading.Event.FIRST_FRAME)
             }
         }
@@ -306,10 +404,19 @@ class PlayerActivity : FragmentActivity() {
             // the phone stays in the CASTING stage.
             if (playbackRemote) return
             when (playbackState) {
-                Player.STATE_BUFFERING ->
+                Player.STATE_BUFFERING -> {
+                    // vc18: start the continuous-buffering clock the
+                    // stall watchdog reads (first transition only —
+                    // repeated BUFFERING reports must not restart it).
+                    if (hlsBufferingSinceMs == 0L) {
+                        hlsBufferingSinceMs = System.currentTimeMillis()
+                    }
                     onLoadingEvent(PlayerLoading.Event.BUFFERING_STARTED)
-                Player.STATE_READY ->
+                }
+                Player.STATE_READY -> {
+                    hlsBufferingSinceMs = 0L
                     onLoadingEvent(PlayerLoading.Event.BUFFERING_ENDED)
+                }
                 else -> Unit
             }
         }
@@ -326,6 +433,10 @@ class PlayerActivity : FragmentActivity() {
             val remote = deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE
             if (remote != playbackRemote) {
                 playbackRemote = remote
+                // vc18: the stall clock belongs to one playback
+                // location; a flip restarts it (state callbacks from
+                // the other location never maintained it).
+                hlsBufferingSinceMs = 0L
                 onLoadingEvent(
                     if (remote) {
                         PlayerLoading.Event.CASTING_STARTED
@@ -569,6 +680,10 @@ class PlayerActivity : FragmentActivity() {
 
     override fun onPause() {
         super.onPause()
+        // vc18: no stall recoveries or proactive swaps while
+        // backgrounded (spec row 14: no background playback);
+        // onResume's applyPlayback re-arms the watchdog via applyHls.
+        stopHlsWatchdog()
         if (::youtubeView.isInitialized) youtubeView.onPause()
         if (!playbackRemote) {
             controller?.pause()
@@ -640,6 +755,11 @@ class PlayerActivity : FragmentActivity() {
         // vc17: every (re)load — initial open, error retry — puts
         // the loading indicator up until a feed reports a frame.
         onLoadingEvent(PlayerLoading.Event.LOAD_REQUESTED)
+        // vc18: a fresh load starts with a clean stall slate.
+        hlsBufferingSinceMs = 0L
+        hlsStallRetries = 0
+        proactiveRetryAfterMs = 0L
+        currentResolved = null
         val meta = metaUrl
         if (meta == null) {
             showErrorPanel()
@@ -655,6 +775,8 @@ class PlayerActivity : FragmentActivity() {
             LiveLinkLoader.cachedResolvedLink(meta)?.let { resolved ->
                 metaInfo = resolved.info
                 freshResolveTried = resolved.freshResolved
+                // vc18: the proactive-refresh rule ages this link.
+                currentResolved = resolved
                 startPlayback(resolved.link)
                 return
             }
@@ -682,7 +804,12 @@ class PlayerActivity : FragmentActivity() {
                     // of this camera takes the fast path above.
                     if (loaded != null) {
                         LiveLinks.resolveFinalLink(loaded.info, freshUrl, Instant.now())
-                            ?.let { LiveLinkLoader.resolvedCache.put(meta, it, Instant.now()) }
+                            ?.let { resolved ->
+                                LiveLinkLoader.resolvedCache.put(meta, resolved, Instant.now())
+                                // vc18: the proactive-refresh rule
+                                // ages the link actually playing.
+                                currentResolved = resolved
+                            }
                     }
                     startPlayback(link)
                 }
@@ -694,6 +821,9 @@ class PlayerActivity : FragmentActivity() {
 
     private fun startPlayback(link: LiveLinks.LiveLink) {
         currentLink = link
+        // vc18: a (re)started feed begins a fresh buffering stretch;
+        // the clock is set by its own STATE_BUFFERING callbacks.
+        hlsBufferingSinceMs = 0L
         // vc17: a (re)started feed is connecting until its first
         // frame — this also covers the recovery ladder's restarts.
         onLoadingEvent(PlayerLoading.Event.LOAD_REQUESTED)
@@ -723,6 +853,9 @@ class PlayerActivity : FragmentActivity() {
         photoUrlBase = null
         stopMjpeg()
         stopYoutube()
+        // vc18: an HLS item is current — the stall / proactive
+        // refresh watchdog watches it from here.
+        startHlsWatchdog()
         mjpegView.visibility = View.GONE
         youtubeView.visibility = View.GONE
         if (playbackRemote) {
@@ -747,6 +880,8 @@ class PlayerActivity : FragmentActivity() {
     }
 
     private fun applyMjpeg(url: String) {
+        // vc18: the HLS watchdog belongs to HLS items only.
+        stopHlsWatchdog()
         if (!playbackRemote) {
             stopPhotoRefresh()
             photoUrlBase = null
@@ -779,6 +914,8 @@ class PlayerActivity : FragmentActivity() {
      * YoutubeLive).
      */
     private fun applyYoutube(link: LiveLinks.LiveLink) {
+        // vc18: the HLS watchdog belongs to HLS items only.
+        stopHlsWatchdog()
         if (playbackRemote) {
             applyCastPhoto(link)
             return
@@ -959,6 +1096,119 @@ class PlayerActivity : FragmentActivity() {
     }
 
     /**
+     * vc18: the HLS stall watchdog tripped — the feed has buffered
+     * continuously past [PlayerLoading.HLS_STALL_THRESHOLD_MS]
+     * without a hard error. The classic cause is the Angelcam token
+     * expiring mid-viewing: ExoPlayer retries the dead link forever
+     * and the picture freezes behind the "Buffering…" overlay.
+     * Recovery is the error ladder's medicine aimed at a stall:
+     * evict the cached resolved link, re-resolve fresh (Angelcam
+     * iframe first, the meta re-read as fallback), restart at the
+     * live edge. After [PlayerLoading.MAX_HLS_STALL_RETRIES]
+     * consecutive stall recoveries the existing error panel takes
+     * over; its manual Retry remains.
+     */
+    private fun onHlsStalled() {
+        if (gaveUp || isFinishing) return
+        hlsBufferingSinceMs = 0L
+        if (!PlayerLoading.hlsStallRetryAllowed(hlsStallRetries)) {
+            showErrorPanel()
+            return
+        }
+        hlsStallRetries++
+        // The recovery is a reconnect — the indicator covers it,
+        // exactly as on the error ladder.
+        onLoadingEvent(PlayerLoading.Event.LOAD_REQUESTED)
+        releasePlayback()
+        // vc13 rule, same as the error path: a link that just failed
+        // must not stay trusted in the resolved cache.
+        metaUrl?.let { LiveLinkLoader.resolvedCache.remove(it) }
+        val iframe = metaInfo?.iframeUrl
+        if (iframe != null) {
+            executor.execute {
+                val fresh = LiveLinkLoader.resolveFreshPlaylist(iframe)
+                runOnUiThread {
+                    if (isFinishing || gaveUp) return@runOnUiThread
+                    val link = LiveLinks.chooseLink(null, fresh)
+                    if (link == null) {
+                        refetchMetaAndRetry()
+                    } else {
+                        // vc18: the swapped-in link's age is what
+                        // the proactive rule reads from here.
+                        currentResolved = LiveLinks.ResolvedLink(
+                            link,
+                            metaInfo ?: LiveLinks.MetaInfo(null, iframe, null),
+                            Instant.now(),
+                            freshResolved = true,
+                        )
+                        startPlayback(link)
+                    }
+                }
+            }
+            return
+        }
+        refetchMetaAndRetry()
+    }
+
+    /**
+     * vc18: proactive Angelcam refresh. When the playing link's
+     * resolution age passes
+     * [LiveLinks.PROACTIVE_REFRESH_AGE_MINUTES] its token is ~20
+     * minutes from dying; resolve a fresh playlist in the
+     * background and swap it in at the live edge before that
+     * happens, so a long viewing never reaches the expiry at all.
+     * A failed resolve keeps the old link playing and defers the
+     * next attempt by [PROACTIVE_RETRY_DELAY_MS], so a dead iframe
+     * page cannot spin the watchdog. Driven by the HLS watchdog;
+     * the pure rule (LiveLinks.shouldProactivelyRefresh) has
+     * already confined this to expiring Angelcam HLS links.
+     */
+    private fun maybeProactiveRefresh() {
+        val resolved = currentResolved ?: return
+        if (proactiveRefreshInFlight) return
+        if (System.currentTimeMillis() < proactiveRetryAfterMs) return
+        if (!LiveLinks.shouldProactivelyRefresh(resolved, Instant.now())) return
+        val iframe = resolved.info.iframeUrl ?: return
+        proactiveRefreshInFlight = true
+        executor.execute {
+            val fresh = LiveLinkLoader.resolveFreshPlaylist(iframe)
+            runOnUiThread {
+                proactiveRefreshInFlight = false
+                if (isFinishing || gaveUp) return@runOnUiThread
+                // The feed moved on while resolving (a stall
+                // recovery, an error-ladder restart, a new load) —
+                // that path owns the link now.
+                if (currentResolved !== resolved) return@runOnUiThread
+                if (fresh == null) {
+                    proactiveRetryAfterMs =
+                        System.currentTimeMillis() + PROACTIVE_RETRY_DELAY_MS
+                    return@runOnUiThread
+                }
+                val link = LiveLinks.LiveLink(LiveLinks.Kind.HLS, fresh)
+                val swapped = LiveLinks.ResolvedLink(
+                    link, resolved.info, Instant.now(), freshResolved = true,
+                )
+                currentResolved = swapped
+                currentLink = link
+                metaUrl?.let {
+                    LiveLinkLoader.resolvedCache.put(it, swapped, Instant.now())
+                }
+                hlsBufferingSinceMs = 0L
+                // Force-set the item: the media id is unchanged, so
+                // applyHls's same-id shortcut would keep the dying
+                // URL. No releasePlayback first — playback continues
+                // onto the fresh link at the live edge.
+                val c = controller ?: return@runOnUiThread
+                c.setMediaItem(
+                    PlayerFactory.liveHlsItem(link.url, CastMedia.videoMediaId(streamId))
+                )
+                c.prepare()
+                c.playWhenReady = true
+            }
+        }
+    }
+
+    /**
      * Recovery ladder after a playback error: (1) a fresh Angelcam
      * resolve when an iframe URL is known and one hasn't been tried;
      * (2) one re-read of the meta JSON; (3) the in-app error panel.
@@ -982,7 +1232,19 @@ class PlayerActivity : FragmentActivity() {
                 runOnUiThread {
                     if (isFinishing || gaveUp) return@runOnUiThread
                     val link = LiveLinks.chooseLink(null, fresh)
-                    if (link == null) refetchMetaAndRetry() else startPlayback(link)
+                    if (link == null) {
+                        refetchMetaAndRetry()
+                    } else {
+                        // vc18: keep the tracked resolved link in
+                        // step with what is actually playing.
+                        currentResolved = LiveLinks.ResolvedLink(
+                            link,
+                            metaInfo ?: LiveLinks.MetaInfo(null, iframe, null),
+                            Instant.now(),
+                            freshResolved = true,
+                        )
+                        startPlayback(link)
+                    }
                 }
             }
             return
@@ -1004,7 +1266,19 @@ class PlayerActivity : FragmentActivity() {
                 if (isFinishing || gaveUp) return@runOnUiThread
                 if (loaded != null) metaInfo = loaded.info
                 val link = loaded?.info?.link
-                if (link == null) showErrorPanel() else startPlayback(link)
+                if (link == null) {
+                    showErrorPanel()
+                } else {
+                    // vc18: the refetched link is what plays now —
+                    // track it (with its own resolution stamp) for
+                    // the proactive-refresh rule.
+                    if (loaded != null) {
+                        currentResolved = LiveLinks.resolveFinalLink(
+                            loaded.info, null, Instant.now(),
+                        )
+                    }
+                    startPlayback(link)
+                }
             }
         }
     }
@@ -1050,6 +1324,8 @@ class PlayerActivity : FragmentActivity() {
     private fun releasePlayback() {
         stopPhotoRefresh()
         photoUrlBase = null
+        // vc18: nothing is playing — the HLS watchdog stands down.
+        stopHlsWatchdog()
         controller?.stop()
         controller?.clearMediaItems()
         stopMjpeg()

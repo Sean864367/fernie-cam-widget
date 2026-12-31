@@ -26,6 +26,12 @@ package ca.seansarrasin.ferniecam
  * spin over it) and CASTING (playback is on the TV; the phone's
  * poster + "Casting to TV" status carry the state, and the TV's
  * own buffering is not the phone's to announce).
+ *
+ * vc18 adds the HLS stall rule at the bottom of this object
+ * ([isHlsStalled] / [hlsStallRetryAllowed]): the indicator can say
+ * a feed is buffering, but only a threshold turns that buffering
+ * into a stalled-link recovery — an expiring Angelcam token never
+ * raises a playback error for the ladder to catch (see SPEC vc18).
  */
 object PlayerLoading {
 
@@ -138,4 +144,52 @@ object PlayerLoading {
         if (lastFrameAtMs <= 0L || thresholdMs <= 0L) return false
         return nowMs - lastFrameAtMs >= thresholdMs
     }
+
+    /**
+     * vc18: how long an HLS feed may sit in STATE_BUFFERING
+     * continuously before the player calls the link stalled and
+     * re-resolves it. The failure this catches — the Angelcam JWT
+     * expiring ~2 h into a viewing — never produces a playback
+     * error: ExoPlayer retries the failing playlist/segment
+     * requests indefinitely, so without a stall rule the picture
+     * froze behind the "Buffering…" overlay forever (Sean, Dec 31,
+     * 2026: "The Fernie fox cam is freezing"). 25 s is far beyond
+     * a healthy rebuffer on these cameras (segments are 6 s) and
+     * far short of a token lifetime, so a genuine stall is caught
+     * quickly while a transient one still recovers untouched.
+     */
+    const val HLS_STALL_THRESHOLD_MS = 25_000L
+
+    /**
+     * True when an HLS feed has been buffering continuously since
+     * [bufferingSinceMs] for at least [thresholdMs]. Not buffering
+     * ([bufferingSinceMs] == 0) is never a stall; a backwards clock
+     * reading never counts; a non-positive threshold disables the
+     * check rather than stalling instantly. Same shape as
+     * [isMjpegStalled] — the activity owns the timestamp, this
+     * object owns the rule.
+     */
+    fun isHlsStalled(
+        bufferingSinceMs: Long,
+        nowMs: Long,
+        thresholdMs: Long = HLS_STALL_THRESHOLD_MS,
+    ): Boolean {
+        if (bufferingSinceMs <= 0L || thresholdMs <= 0L) return false
+        return nowMs - bufferingSinceMs >= thresholdMs
+    }
+
+    /**
+     * vc18: automatic stall recoveries (evict the cached link,
+     * re-resolve fresh, restart at the live edge) before the
+     * player gives up to the error panel. Two is enough: a link
+     * that stalls twice more after a fresh resolve is not fixed by
+     * a third identical attempt, and the panel's manual Retry
+     * remains. The budget counts consecutive stall recoveries —
+     * the activity resets it whenever a frame renders again.
+     */
+    const val MAX_HLS_STALL_RETRIES = 2
+
+    /** True while the stall-recovery budget has attempts left. */
+    fun hlsStallRetryAllowed(retriesSoFar: Int): Boolean =
+        retriesSoFar < MAX_HLS_STALL_RETRIES
 }
