@@ -1092,8 +1092,46 @@ clock, disabled and custom thresholds) and the retry budget;
 and published Angelcam links at/past/before 100 minutes,
 non-Angelcam HLS, MJPEG, YouTube, backwards clock).
 
-Verification: see the vc18 build record appended below once the
-build is green.
+Verification (Dec 31, 2026): local Gradle remains non-viable in
+the sandbox (the daemon's loopback channel is intercepted by the
+egress layer — re-confirmed today with a raw Java socket test:
+loopback data never arrives for JVM processes, Python unaffected;
+see the harness incident archive, 2026-10-20). The unit suite
+therefore ran two ways: (1) the local kotlinc pure-JVM harness
+(the route documented in build-logs/SPEC-UPDATE-vc9.md, extended
+to the pure files added since — PlayerLoading, YoutubeLive,
+CastMedia, PlayerOrientation): **145/145 tests OK, exit 0**,
+including the 13 new vc18 tests (7 PlayerLoadingTest HLS-stall
+cases, 6 LiveLinksTest proactive-refresh cases). One pre-existing
+StreamsTest case (`labelFormats_inFernieZone`) fails only under
+the sandbox JDK 17's stale tzdata (it expects Edmonton's
+permanent UTC-6; that JDK still applies the old DST rules) and
+passes under JDK 21's current tzdata — environmental, untouched
+by vc18, and green in CI. (2) CI release run **52966162914**
+green — `gradle testDebugUnitTest assembleRelease bundleRelease`
+**BUILD SUCCESSFUL**, `gh run watch` exit 0 (the Gradle test task
+fails the build on any failure). Test-first was honoured: the new
+tests were written before the logic and failed compilation
+against vc17's API (unresolved vc18 symbols) before going green.
+Per Sean's instruction for this fix, the CI run staged the signed
+APK/AAB as a workflow artifact (7-day retention) instead of
+publishing a GitHub prerelease; both were downloaded and verified
+locally: `aapt2 dump badging` → `ca.seansarrasin.ferniecam`
+**versionCode='18' versionName='1.16'**, minSdk 26 / targetSdk
+36; `apksigner verify` exit 0, signer SHA-256
+`d9e31a194760a8b445bc3dd3abdf7c224d77f8a02756a9ad59f408a3f36f`
+— identical to vc5–vc17, so vc18 installs as an update. APK
+12,553,046 bytes (sha256
+`3ab730bb5859dcc2fb24f83346f6826d4e21e005d305a2055e11b8abf51a7771`);
+AAB 11,652,329 bytes (sha256
+`3191fc450a48c713d6d0b60a53d57f0772585dce7e4e5ea9b2d6879e9064588f`;
+1,600 entries, base manifest + dex present, CRC clean). Copies
+in `build-logs/` and in `play-packet-vc18/`. **Nothing was
+uploaded to Play Console and no GitHub release was published.**
+On-device confirmation (a >2 h Fox viewing crossing the token
+expiry, the 25 s stall threshold against the real feeds, the
+proactive swap's feel at the 100-minute mark) completes when Sean
+installs vc18 — same sandbox emulator limitation as vc1–vc17.
 
 ## Signing
 Fresh release keystore generated for this app only, stored at
