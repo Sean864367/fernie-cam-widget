@@ -5,6 +5,7 @@ import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
@@ -14,13 +15,17 @@ import android.view.View
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
 import java.time.Instant
 import java.util.concurrent.Executors
@@ -72,6 +77,23 @@ import java.util.concurrent.Executors
  * once with a fresh resolve instead of silently restoring the
  * snapshot and replaying the same bad link on every press.
  *
+ * vc19 (Sean, Jan 1, 2027: "have the thumbnails be a livestream
+ * of the webcam and when you click on it, it just gets bigger"):
+ * the rows of the directly playable cameras — Fernie Fox (HLS via
+ * Angelcam), Fernie Golf Club (MJPEG), Powderkeg, Lethbridge Water
+ * Tower, Whoop-Up Drive (HLS) — play muted live thumbnails under
+ * the ThumbPreviews policy (at most 3 at once, visible rows only,
+ * active camera excluded, HLS capped at 320×180, no retries: a
+ * failed or stalled thumbnail falls back to its snapshot until the
+ * next reload). YouTube and still-photo rows keep their snapshots
+ * (the YouTube snapshots are the streams' current live frames).
+ * And pressing a playable camera's row now enlarges it into the
+ * hero viewer — reusing the very link its thumbnail was playing —
+ * instead of vc14's jump straight to fullscreen; fullscreen stays
+ * one tap away on the hero (picture, ⛶ button, LIVE badge).
+ * YouTube rows keep the vc14 behaviour (the player is their only
+ * bigger view). See docs/live-thumbnails-spec.md.
+ *
  * vc18 (Fernie Fox freeze): the HLS hero preview gets the same
  * stall treatment as the fullscreen player. Its recovery used to
  * trigger only on a hard player error, so a preview whose link
@@ -108,6 +130,9 @@ class MainActivity : ComponentActivity() {
     private companion object {
         /** vc18: how often the HLS preview stall watchdog re-checks. */
         const val PREVIEW_STALL_CHECK_MS = 2_000L
+
+        /** vc19: how often the live-thumbnail stall watchdog re-checks. */
+        const val THUMB_STALL_CHECK_MS = 2_000L
     }
 
     private enum class Tab { CAMS, FAVOURITES, SETTINGS }
@@ -204,6 +229,62 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // ------------------------------------------------------- vc19 thumbs
+
+    /** vc19: the two tab panels' scroll views (visibility passes). */
+    private lateinit var camsScroll: ScrollView
+    private lateinit var favouritesScroll: ScrollView
+
+    /** vc19: the failure half of the thumbnail policy (ThumbPreviews). */
+    private val thumbPool = ThumbPreviews.Pool()
+
+    /** vc19: running HLS thumbnail players, keyed by stream id. */
+    private val thumbPlayers = mutableMapOf<String, ExoPlayer>()
+
+    /** vc19: running MJPEG thumbnail streamers, keyed by stream id. */
+    private val thumbStreamers = mutableMapOf<String, MjpegStreamer>()
+
+    /**
+     * vc19: HLS thumbnail stall clocks, keyed by stream id —
+     * wall-clock start of the current no-frame / buffering stretch;
+     * absent = frames are flowing. PlayerLoading.isHlsStalled owns
+     * the threshold (the same 25 s rule as the hero and fullscreen).
+     */
+    private val thumbStallSinceMs = mutableMapOf<String, Long>()
+
+    /**
+     * vc19: HLS thumbnails that have rendered a frame. A player
+     * re-attached to a re-inflated row does not fire
+     * onRenderedFirstFrame again, so the refresh pass consults
+     * this set to keep the new row's snapshot poster hidden.
+     */
+    private val thumbFrameSeen = mutableSetOf<String>()
+
+    /** vc19: a live row's thumbnail views, keyed by stream id. */
+    private class ThumbRow(
+        val root: View,
+        val thumb: ImageView,
+        val playerView: PlayerView,
+        val mjpegView: ImageView,
+    )
+
+    private val thumbRowViews = mutableMapOf<String, ThumbRow>()
+
+    /** vc19: one watchdog serves every HLS thumbnail (previewHandler). */
+    private val thumbStallRunnable = object : Runnable {
+        override fun run() {
+            if (isFinishing) return
+            val now = System.currentTimeMillis()
+            val stalled = thumbStallSinceMs.entries
+                .filter { PlayerLoading.isHlsStalled(it.value, now) }
+                .map { it.key }
+            for (id in stalled) onThumbFailed(id)
+            if (thumbPlayers.isNotEmpty()) {
+                previewHandler.postDelayed(this, THUMB_STALL_CHECK_MS)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -228,6 +309,12 @@ class MainActivity : ComponentActivity() {
         settingsVersion = findViewById(R.id.settings_version)
         errorBar = findViewById(R.id.error_bar)
         errorText = findViewById(R.id.error_text)
+        camsScroll = findViewById(R.id.panel_cams)
+        favouritesScroll = findViewById(R.id.panel_favourites)
+        // vc19: scrolling changes which rows are on screen, which is
+        // what the live-thumbnail selection follows.
+        camsScroll.viewTreeObserver.addOnScrollChangedListener { refreshThumbPreviews() }
+        favouritesScroll.viewTreeObserver.addOnScrollChangedListener { refreshThumbPreviews() }
         findViewById<Button>(R.id.retry_button).setOnClickListener { reload() }
         findViewById<Button>(R.id.add_button).setOnClickListener {
             startActivity(Intent(this, AddStreamActivity::class.java))
@@ -247,9 +334,9 @@ class MainActivity : ComponentActivity() {
         findViewById<Button>(R.id.settings_add).setOnClickListener {
             startActivity(Intent(this, AddStreamActivity::class.java))
         }
-        navCams.setOnClickListener { showTab(Tab.CAMS) }
-        navFavourites.setOnClickListener { showTab(Tab.FAVOURITES) }
-        navSettings.setOnClickListener { showTab(Tab.SETTINGS) }
+        navCams.setOnClickListener { showTab(Tab.CAMS); refreshThumbPreviews() }
+        navFavourites.setOnClickListener { showTab(Tab.FAVOURITES); refreshThumbPreviews() }
+        navSettings.setOnClickListener { showTab(Tab.SETTINGS); refreshThumbPreviews() }
         previewContainer.setOnClickListener {
             activeStream()?.let { playOrOpen(it) }
         }
@@ -276,6 +363,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        stopAllThumbPreviews()
         stopPreviewPlayback()
         super.onPause()
     }
@@ -331,6 +419,10 @@ class MainActivity : ComponentActivity() {
      * server stream so later taps don't pay a cold meta fetch.
      */
     private fun reload() {
+        // vc19: a full reload clears the thumbnail failure set —
+        // failed rows get one fresh chance per reload, never a
+        // retry loop inside the list.
+        thumbPool.clearFailures()
         val generation = ++reloadGeneration
         val nowMillis = System.currentTimeMillis()
         executor.execute {
@@ -422,6 +514,16 @@ class MainActivity : ComponentActivity() {
             favouritesContainer.addView(groupHeader(group))
             for (stream in group.streams) favouritesContainer.addView(buildRow(stream))
         }
+        // vc19: the rebuild discarded every row view — release the
+        // thumbnails whose rows no longer exist (a stream removed
+        // from the list) and re-run the selection against the new
+        // rows. Players for surviving rows are re-attached to their
+        // new views by refreshThumbPreviews, not restarted.
+        val liveIds = thumbPlayers.keys + thumbStreamers.keys
+        for (id in liveIds) {
+            if (id !in thumbRowViews) stopThumbPreview(id)
+        }
+        refreshThumbPreviews()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -450,6 +552,30 @@ class MainActivity : ComponentActivity() {
     private fun buildRow(stream: CamStream): View {
         val view = layoutInflater.inflate(R.layout.item_stream, camsContainer, false)
         val thumb = view.findViewById<ImageView>(R.id.row_thumb)
+        // vc19: register the row's thumbnail views for the live-
+        // thumbnail pool. A camera listed in both tabs shares one
+        // registration (the Cams row wins — it is built first); the
+        // detach listener drops the registration only when the
+        // registered view itself leaves the window, so a re-render
+        // never unregisters the replacement row.
+        if (ThumbPreviews.isEligible(stream)) {
+            val row = ThumbRow(
+                root = view,
+                thumb = thumb,
+                playerView = view.findViewById(R.id.row_thumb_player),
+                mjpegView = view.findViewById(R.id.row_thumb_mjpeg),
+            )
+            if (stream.id !in thumbRowViews) thumbRowViews[stream.id] = row
+            view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = refreshThumbPreviews()
+                override fun onViewDetachedFromWindow(v: View) {
+                    if (thumbRowViews[stream.id]?.root === v) {
+                        thumbRowViews.remove(stream.id)
+                    }
+                    refreshThumbPreviews()
+                }
+            })
+        }
         val name = view.findViewById<TextView>(R.id.row_name)
         val sub = view.findViewById<TextView>(R.id.row_sub)
         val live = view.findViewById<TextView>(R.id.row_live)
@@ -723,20 +849,285 @@ class MainActivity : ComponentActivity() {
         if (::preview.isInitialized) preview.visibility = View.VISIBLE
     }
 
+    // ------------------------------------------------- vc19 live thumbnails
+
+    /**
+     * vc19: reconcile the running live thumbnails with the
+     * ThumbPreviews selection — the first [ThumbPreviews.MAX_CONCURRENT]
+     * eligible rows currently on screen, active camera excluded.
+     * Rows are rebuilt wholesale by renderRows, so a player whose
+     * row was re-inflated is re-attached to the new view here
+     * rather than restarted; a player whose row left the selection
+     * (scrolled away, tab switched, became the active camera) is
+     * released. Called after every render, on scroll, on tab
+     * switches and on row attach/detach.
+     */
+    private fun refreshThumbPreviews() {
+        if (!::camsScroll.isInitialized || isFinishing) return
+        val eligibleIds = streams
+            .filter { ThumbPreviews.isEligible(it) }
+            .map { it.id }
+            .toSet()
+        val visibleIds = HashSet<String>()
+        val rect = Rect()
+        for ((id, row) in thumbRowViews) {
+            if (row.root.getLocalVisibleRect(rect)) visibleIds += id
+        }
+        val want = thumbPool.playing(
+            orderedIds = streams.map { it.id },
+            eligibleIds = eligibleIds,
+            visibleIds = visibleIds,
+            activeId = activeId,
+        )
+        for (id in (thumbPlayers.keys + thumbStreamers.keys).toList()) {
+            if (id !in want) stopThumbPreview(id)
+        }
+        for (id in want) {
+            val row = thumbRowViews[id] ?: continue
+            val player = thumbPlayers[id]
+            when {
+                player != null -> {
+                    // Re-attach after a re-render; the snapshot
+                    // poster hides only once frames are flowing
+                    // (the listener owns that), so a bare re-attach
+                    // just makes the view ready.
+                    if (row.playerView.player !== player) {
+                        row.playerView.player = player
+                        row.playerView.visibility = View.VISIBLE
+                        if (id in thumbFrameSeen) row.thumb.visibility = View.GONE
+                    }
+                }
+                thumbStreamers.containsKey(id) -> Unit // frames drive its views
+                else -> streams.firstOrNull { it.id == id }?.let { startThumbPreview(it) }
+            }
+        }
+        // The stall watchdog runs only while an HLS thumbnail does.
+        previewHandler.removeCallbacks(thumbStallRunnable)
+        if (thumbPlayers.isNotEmpty()) {
+            previewHandler.postDelayed(thumbStallRunnable, THUMB_STALL_CHECK_MS)
+        }
+    }
+
+    /**
+     * vc19: start one row's live thumbnail from the vc13 resolved-
+     * link cache (resolving on the executor only when the pre-warm
+     * has nothing cached). The snapshot stays as poster until the
+     * first frame. A YouTube or missing link leaves the snapshot —
+     * eligibility already excludes YouTube, so this is the
+     * belt-and-braces path, not an error.
+     */
+    private fun startThumbPreview(stream: CamStream) {
+        val metaUrl = stream.metaUrl ?: return
+        val generation = reloadGeneration
+        executor.execute {
+            val link = (LiveLinkLoader.cachedResolvedLink(metaUrl)
+                ?: LiveLinkLoader.resolveLink(metaUrl))?.link
+            runOnUiThread {
+                if (isFinishing || generation != reloadGeneration) return@runOnUiThread
+                val row = thumbRowViews[stream.id] ?: return@runOnUiThread
+                if (stream.id == activeId) return@runOnUiThread
+                if (stream.id in thumbPool.failedIds()) return@runOnUiThread
+                if (thumbPlayers.containsKey(stream.id) ||
+                    thumbStreamers.containsKey(stream.id)
+                ) {
+                    return@runOnUiThread
+                }
+                val playback = ThumbPreviews.playbackFor(link)
+                val url = link?.url
+                if (playback == null || url == null) return@runOnUiThread
+                when (playback) {
+                    ThumbPreviews.Playback.HLS -> startThumbHls(stream, row, url)
+                    ThumbPreviews.Playback.MJPEG -> startThumbMjpeg(stream, url)
+                }
+            }
+        }
+    }
+
+    private fun startThumbHls(stream: CamStream, row: ThumbRow, url: String) {
+        // vc19: the 320×180 cap goes on a track selector built here
+        // — PlayerFactory.tunedPlayer takes no selector, and
+        // PlayerFactory stays untouched. setForceLowestBitrate plus
+        // the size cap make the player pick the cheapest variant
+        // the camera publishes; audio is muted and never requests
+        // audio focus (handleAudioFocus = false).
+        val trackSelector = DefaultTrackSelector(this).apply {
+            setParameters(
+                buildUponParameters()
+                    .setMaxVideoSize(
+                        ThumbPreviews.MAX_VIDEO_WIDTH,
+                        ThumbPreviews.MAX_VIDEO_HEIGHT,
+                    )
+                    .setForceLowestBitrate(true)
+            )
+        }
+        val exo = ExoPlayer.Builder(this)
+            .setTrackSelector(trackSelector)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                false,
+            )
+            .build()
+        thumbPlayers[stream.id] = exo
+        // Connecting with no frame yet counts as buffering (the
+        // hero's vc18 rule): the stall clock starts now.
+        thumbStallSinceMs[stream.id] = System.currentTimeMillis()
+        row.playerView.player = exo
+        row.playerView.visibility = View.VISIBLE
+        exo.volume = 0f
+        exo.addListener(object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                if (thumbPlayers[stream.id] !== exo) return
+                thumbStallSinceMs.remove(stream.id)
+                thumbFrameSeen += stream.id
+                // Frames are flowing: the poster steps aside.
+                thumbRowViews[stream.id]?.let { it.thumb.visibility = View.GONE }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (thumbPlayers[stream.id] !== exo) return
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> {
+                        if (!thumbStallSinceMs.containsKey(stream.id)) {
+                            thumbStallSinceMs[stream.id] = System.currentTimeMillis()
+                        }
+                    }
+                    Player.STATE_READY -> thumbStallSinceMs.remove(stream.id)
+                    else -> Unit
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                onThumbFailed(stream.id)
+            }
+        })
+        // Same live-edge item as the hero and fullscreen players.
+        exo.setMediaItem(PlayerFactory.liveHlsItem(url, url))
+        exo.prepare()
+        exo.playWhenReady = true
+    }
+
+    private fun startThumbMjpeg(stream: CamStream, url: String) {
+        var streamer: MjpegStreamer? = null
+        streamer = MjpegStreamer(
+            url = url,
+            onFrame = { bmp ->
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    if (thumbStreamers[stream.id] !== streamer) return@runOnUiThread
+                    // The row may have been re-inflated since the
+                    // streamer started: draw into the CURRENT row.
+                    val row = thumbRowViews[stream.id] ?: return@runOnUiThread
+                    row.mjpegView.setImageBitmap(bmp)
+                    if (row.mjpegView.visibility != View.VISIBLE) {
+                        row.mjpegView.visibility = View.VISIBLE
+                        row.thumb.visibility = View.GONE
+                    }
+                }
+            },
+            onError = {
+                runOnUiThread { onThumbFailed(stream.id) }
+            },
+        )
+        val created = streamer!!
+        thumbStreamers[stream.id] = created
+        created.start()
+    }
+
+    /** Release one row's live thumbnail and restore its snapshot. */
+    private fun stopThumbPreview(id: String) {
+        thumbPlayers.remove(id)?.let { exo ->
+            thumbRowViews[id]?.playerView?.let { playerView ->
+                if (playerView.player === exo) playerView.player = null
+                playerView.visibility = View.GONE
+            }
+            exo.release()
+        }
+        thumbStreamers.remove(id)?.stop()
+        thumbStallSinceMs.remove(id)
+        thumbFrameSeen.remove(id)
+        thumbRowViews[id]?.let { row ->
+            row.mjpegView.visibility = View.GONE
+            row.thumb.visibility = View.VISIBLE
+        }
+    }
+
+    /** Release every live thumbnail (onPause). */
+    private fun stopAllThumbPreviews() {
+        previewHandler.removeCallbacks(thumbStallRunnable)
+        for (id in (thumbPlayers.keys + thumbStreamers.keys).toList()) {
+            stopThumbPreview(id)
+        }
+    }
+
+    /**
+     * vc19 failure policy: no retries in the list. The thumbnail is
+     * released, its cached resolved link evicted (a stalled Fox
+     * link is classically a dead Angelcam token — it must not be
+     * replayed blind), the row keeps its snapshot, and the freed
+     * slot passes to the next eligible row. The hero/fullscreen
+     * recovery ladders are untouched and keep owning recovery.
+     */
+    private fun onThumbFailed(id: String) {
+        if (isFinishing) return
+        thumbPool.onFailure(id)
+        streams.firstOrNull { it.id == id }?.metaUrl?.let {
+            LiveLinkLoader.resolvedCache.remove(it)
+        }
+        stopThumbPreview(id)
+        refreshThumbPreviews()
+    }
+
     /**
      * vc14: pressing a camera row. A live camera goes live
      * immediately — it becomes the widget/wallpaper camera and its
      * player opens (the pre-warmed link starts it with no network
      * detour). Still-photo and user-added cameras stay select-only.
+     *
+     * vc19: a directly playable camera's row (HLS/MJPEG) now
+     * enlarges into the hero viewer instead of opening the
+     * fullscreen player — Sean: "when you click on it, it just gets
+     * bigger". The hero reuses the same pre-resolved link the
+     * thumbnail was playing, so nothing re-resolves. YouTube rows
+     * keep the vc14 behaviour: their video cannot be embedded in
+     * the picker, so the player is their bigger view. Fullscreen
+     * stays one tap away on the hero (picture, ⛶, LIVE badge).
      */
     private fun onRowTap(stream: CamStream) {
         when (Streams.rowTapAction(stream)) {
             Streams.RowTapAction.OPEN_LIVE_PLAYER -> {
-                makeActive(stream)
-                playOrOpen(stream)
+                if (ThumbPreviews.isEligible(stream)) {
+                    showInHero(stream)
+                } else {
+                    makeActive(stream)
+                    playOrOpen(stream)
+                }
             }
             Streams.RowTapAction.SELECT_ONLY -> selectStream(stream)
         }
+    }
+
+    /**
+     * vc19: enlarge [stream] into the hero viewer. It becomes the
+     * widget/wallpaper camera; the hero preview (re)starts it from
+     * the resolved-link cache — the same link its thumbnail was
+     * playing, so the enlarge is a continuation, not a restart —
+     * and the list scrolls to the top so the hero is on screen.
+     * The row's own thumbnail stands down via the selection (the
+     * active camera is excluded from live thumbnails).
+     */
+    private fun showInHero(stream: CamStream) {
+        makeActive(stream)
+        activeSnap = null
+        activeSnapStreamId = stream.id
+        thumbs[stream.id]?.let { preview.setImageBitmap(it) }
+        updatePreviewLabel(stream)
+        settingsSelected.text = stream.name
+        startPreviewPlayback(stream)
+        val scroll = if (currentTab == Tab.FAVOURITES) favouritesScroll else camsScroll
+        scroll.post { scroll.smoothScrollTo(0, 0) }
     }
 
     /** Make [stream] the widget/wallpaper camera without a reload. */

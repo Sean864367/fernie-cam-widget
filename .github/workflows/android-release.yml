@@ -40,21 +40,21 @@ jobs:
 
       - name: Stage APK and AAB
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "peak-cams-vc18.apk"
-          cp app/build/outputs/bundle/release/app-release.aab "peak-cams-vc18.aab"
-          ls -la peak-cams-vc18.apk peak-cams-vc18.aab
+          cp app/build/outputs/apk/release/app-release.apk "peak-cams-vc19.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "peak-cams-vc19.aab"
+          ls -la peak-cams-vc19.apk peak-cams-vc19.aab
 
-      # vc18: STAGING ONLY — Sean gates deployment. Unlike vc9–vc17,
+      # vc19: STAGING ONLY — Sean gates deployment. Like vc18,
       # this run does NOT publish a GitHub prerelease; the signed APK
       # and AAB are uploaded as a short-lived workflow artifact and
-      # pulled down locally into the play packet (play-packet-vc18).
+      # pulled down locally into the play packet (play-packet-vc19).
       # Nothing is uploaded to Google Play from here, ever.
       - name: Stage build as a workflow artifact (no release)
         uses: actions/upload-artifact@v4
         with:
-          name: peak-cams-vc18
+          name: peak-cams-vc19
           path: |
-            peak-cams-vc18.apk
-            peak-cams-vc18.aab
+            peak-cams-vc19.apk
+            peak-cams-vc19.aab
           retention-days: 7
           if-no-files-found: error

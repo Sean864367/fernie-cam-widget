@@ -135,7 +135,7 @@
         android:paddingBottom="8dp"
         android:textColor="@color/pc_slate"
         android:textSize="12sp"
-        android:text="Tap a live camera to watch it live. Still-photo cameras tap to show on the widget &amp; wallpaper." />
+        android:text="Tap a camera to see it live up top — tap the big picture for fullscreen. Still-photo cameras tap to show on the widget &amp; wallpaper." />
 
     <LinearLayout
         android:id="@+id/error_bar"

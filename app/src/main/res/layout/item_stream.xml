@@ -7,13 +7,37 @@
     android:gravity="center_vertical"
     android:background="#FFFFFF">
 
-    <ImageView
-        android:id="@+id/row_thumb"
+    <!-- vc19: the thumbnail slot is a stack in the hero's order —
+         live views below, the snapshot on top as poster; the
+         snapshot hides when the live thumbnail renders a frame. -->
+    <FrameLayout
         android:layout_width="96dp"
         android:layout_height="54dp"
-        android:scaleType="centerCrop"
-        android:background="#DCE5EA"
-        android:contentDescription="Camera thumbnail" />
+        android:background="#DCE5EA">
+
+        <androidx.media3.ui.PlayerView
+            android:id="@+id/row_thumb_player"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone"
+            app:resize_mode="zoom"
+            app:use_controller="false" />
+
+        <ImageView
+            android:id="@+id/row_thumb_mjpeg"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop"
+            android:visibility="gone"
+            android:contentDescription="Live camera thumbnail" />
+
+        <ImageView
+            android:id="@+id/row_thumb"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop"
+            android:contentDescription="Camera thumbnail" />
+    </FrameLayout>
 
     <LinearLayout
         android:layout_width="0dp"
