@@ -1133,6 +1133,80 @@ expiry, the 25 s stall threshold against the real feeds, the
 proactive swap's feel at the 100-minute mark) completes when Sean
 installs vc18 — same sandbox emulator limitation as vc1–vc17.
 
+## vc19 (1.17) — live thumbnails in the picker + tap enlarges into the hero (Jan 1, 2027)
+
+Sean's request: "Could we have the thumbnails be a livestream of
+the webcam and when you click on it, it just gets bigger?" Sean
+approved the build explicitly ("Proceed — tap enlarges to the top
+viewer"), clearing the execution-risk block on the design pass.
+
+What shipped (design: `docs/live-thumbnails-spec.md`):
+- The five directly playable cameras — Fernie Fox Hotel (HLS via
+  Angelcam), Fernie Golf Club (MJPEG), Pass Powderkeg, Lethbridge
+  Water Tower, Whoop-Up Drive (HLS) — play muted live thumbnails
+  in the picker list. New pure-logic `ThumbPreviews` owns the
+  policy: at most 3 concurrent, visible rows only, first-eligible
+  in list order, active camera excluded (the hero plays it), HLS
+  capped at 320×180 via a track selector with the lowest bitrate
+  forced, muted with no audio-focus request, snapshot as poster
+  until the first frame.
+- No retries in the list: a thumbnail that errors or hits
+  PlayerLoading's 25 s HLS stall rule (`isHlsStalled`, read-only
+  reuse — the vc18 watchdog itself untouched) is released, its
+  cached resolved link evicted, and the row falls back to its
+  snapshot until the next full reload clears the failure set.
+- YouTube cameras (Griz, Lizard Bowl, White Pass, St. Eugene)
+  keep their snapshot thumbnails — vc12's no-inline-embeds ruling
+  stands, and their snapshots are YouTube's current live frames.
+  Still-photo cameras and user-added streams are unchanged.
+- Tapping a playable camera's row enlarges it into the hero
+  viewer (it becomes the widget/wallpaper camera; the hero plays
+  the same vc13 resolved link the thumbnail was playing — no
+  re-resolve), superseding vc14's immediate fullscreen for those
+  rows. YouTube rows keep opening the player; fullscreen stays
+  available from the hero (picture, ⛶ button, LIVE badge).
+  Badges, favourite stars, the widget/wallpaper checkmark and
+  the hero refresh/fullscreen controls are untouched.
+- The picker list is not a RecyclerView, so the players live in
+  a stream-id-keyed pool in MainActivity that survives
+  renderRows' wholesale rebuilds (re-attached to re-inflated
+  rows, never restarted), with visibility passes on scroll, tab
+  switches and row attach/detach.
+
+Verification. (1) Local pure-JVM harness (kotlinc + JUnit, the
+route documented in build-logs/SPEC-UPDATE-vc9.md, extended to
+the pure files added since): **161/161 tests OK, exit 0** — the
+145 pre-existing tests untouched and green, plus 16 new
+ThumbPreviewsTest cases (eligibility matrix, playable-kind
+mapping, cap/order/active-exclusion selection, failure policy),
+written test-first. (Under the sandbox JDK 17 one pre-existing
+StreamsTest timezone case fails on that JDK's stale tzdata —
+same environmental note as vc18; the full suite passes under
+JDK 25 and in CI.) (2) CI release run **53215277080** green —
+`gradle testDebugUnitTest assembleRelease bundleRelease`
+**BUILD SUCCESSFUL**, `gh run watch` exit 0. (The first vc19 CI
+run, 53215149851, failed at mergeDebugResources: item_stream.xml
+used the `app:` namespace without declaring it; fixed in commit
+242718e.) The CI run staged the signed APK/AAB as a workflow
+artifact (7-day retention), no GitHub prerelease; both were
+downloaded and verified locally: `aapt2 dump badging` →
+`ca.seansarrasin.ferniecam` **versionCode='19'
+versionName='1.17'**, minSdk 26 / targetSdk 36; `apksigner
+verify` signer SHA-256
+`d9e31a194760a8b445bc3dd3abdf7c224d77f8a02756a9ad59f408a3fda3f36f`
+— the project's release key, so vc19 installs as an update.
+APK 12,569,746 bytes (sha256
+`b910ed5838a9a979e74799d802be79d07d99ea47fc2550a56d11be53ca368e3d`);
+AAB 11,659,335 bytes (sha256
+`795226da759c95f97360cb6abbd098f90496e5a5af3c363f8169976fcf4a2113`).
+Copies in `build-logs/` and in `play-packet-vc19/`. **Nothing
+was uploaded to Play Console and no GitHub release was
+published.** On-device confirmation (five moving thumbnails,
+off-screen rows stopping, tap-to-hero enlarge, the Fox thumbnail
+surviving an aged Angelcam token via the stall fallback)
+completes when Sean installs vc19 — same sandbox emulator
+limitation as vc1–vc18.
+
 ## Signing
 Fresh release keystore generated for this app only, stored at
 `build-logs/ci-keystore/fernie-cam-release.jks` (chmod 600, gitignored) with its
